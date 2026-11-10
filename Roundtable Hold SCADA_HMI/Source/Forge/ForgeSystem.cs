@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Text;
 
 namespace Roundtable_Hold_SCADA_HMI.Source.Forge
@@ -10,6 +11,10 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         int Fuel_level;
         int Equipment_health;
         string Production_status = "stopped";
+
+        string Temperature_status = "Normal";
+        string Fuel_level_status = "Normal";
+        string Equipment_health_status = "Normal";
 
         int Current_row = 1;
 
@@ -31,12 +36,58 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             Equipment_health = int.Parse(Row_values[2]);
             Production_status = Row_values[3];
 
+            CheckStatus();
+
             Current_row++;
 
             if (Current_row == Csv_lines.Length) 
             {
                 Current_row = 1;
             }
+        }
+
+        public void CheckStatus()
+        {
+            if (Temperature >= 850)
+            {
+                Temperature_status = "Critical";
+            }
+
+            else if (Temperature > 800)
+            {
+                Temperature_status = "Warning";
+            }
+
+            else { Temperature_status = "Normal"; }
+
+
+
+            if (Fuel_level < 30)
+            {
+                Fuel_level_status = "Critical";
+            }
+
+            else if (Fuel_level <= 50)
+            {
+                Fuel_level_status = "Warning";
+            }
+
+            else { Fuel_level_status = "Normal"; }
+
+
+            if (Equipment_health <= 50)
+            {
+                Equipment_health_status = "Critical";
+            }
+
+            else if (Equipment_health <= 70)
+            {
+                Equipment_health_status = "Warning";
+            }
+
+            else { Equipment_health_status = "Normal"; }
+
+
         }
 
     }
