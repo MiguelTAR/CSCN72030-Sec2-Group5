@@ -1,0 +1,11 @@
+temperature,fuel_level,equipment_health,production_status
+22,100,100,stopped
+700,99,100,active
+800,89,90,active
+803,75,85,paused
+750,72,80,completed
+790,50,70,active
+849,30,60,active
+850,29,50,active
+860,25,45,emergency_stopped
+25,100,95,stopped
