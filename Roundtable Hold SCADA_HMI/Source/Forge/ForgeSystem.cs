@@ -1,20 +1,19 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Text;
 
 namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 {
     internal class ForgeSystem
     {
-        int Temperature;
-        int Fuel_level;
-        int Equipment_health;
-        string Production_status = "stopped";
+        public int Temperature;
+        public int Fuel_level;
+        public int Equipment_health;
+        public string Production_status = "stopped";
 
-        string Temperature_status = "Normal";
-        string Fuel_level_status = "Normal";
-        string Equipment_health_status = "Normal";
+        public string Temperature_status = "Normal";
+        public string Fuel_level_status = "Normal";
+        public string Equipment_health_status = "Normal";
 
         int Current_row = 1;
 
@@ -27,7 +26,7 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
         }
 
-        public void ReadNextRow() 
+        public void ReadNextRow()
         {
             string Row_text = Csv_lines[Current_row];
             string[] Row_values = Row_text.Split(',');
@@ -40,7 +39,7 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
             Current_row++;
 
-            if (Current_row == Csv_lines.Length) 
+            if (Current_row == Csv_lines.Length)
             {
                 Current_row = 1;
             }
