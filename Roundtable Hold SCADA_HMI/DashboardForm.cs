@@ -666,3 +666,23 @@ namespace Roundtable_Hold_SCADA_HMI
         }
 
 
+        // =========================================================
+        // APPLICATION CLOSING
+        // =========================================================
+
+        private void DashboardForm_FormClosing(
+            object? sender,
+            FormClosingEventArgs e)
+        {
+            /*
+             * Later this will:
+             *
+             * 1. Stop the telemetry refresh timer.
+             * 2. Stop every room module.
+             * 3. Close database resources.
+             * 4. Save dashboard settings.
+             */
+        }
+    }
+}
+
