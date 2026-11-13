@@ -517,4 +517,59 @@ namespace Roundtable_Hold_SCADA_HMI
         }
 
 
+        // =========================================================
+        // TEMPORARY MODULE PAGE
+        // =========================================================
+
+        private void ShowTemporaryPage(
+            string title,
+            string description,
+            string message)
+        {
+            ChangePageHeading(title, description);
+
+            _pageBodyPanel.Controls.Clear();
+
+            Label temporaryMessage = new Label
+            {
+                AutoSize = true,
+                Text = message,
+                ForeColor = _secondaryTextColor,
+                Font = new Font("Segoe UI", 14F),
+                TextAlign =
+                    ContentAlignment.MiddleCenter
+            };
+
+            _pageBodyPanel.Controls.Add(temporaryMessage);
+
+            void CentreMessage()
+            {
+                temporaryMessage.Left =
+                    (_pageBodyPanel.ClientSize.Width -
+                     temporaryMessage.Width) / 2;
+
+                temporaryMessage.Top =
+                    (_pageBodyPanel.ClientSize.Height -
+                     temporaryMessage.Height) / 2;
+            }
+
+            _pageBodyPanel.Resize += (_, _) =>
+            {
+                CentreMessage();
+            };
+
+            CentreMessage();
+        }
+
+
+        // Updates the heading above the page body.
+        private void ChangePageHeading(
+            string title,
+            string description)
+        {
+            _pageTitleLabel.Text = title;
+            _pageDescriptionLabel.Text = description;
+        }
+
+
 
