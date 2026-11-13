@@ -149,3 +149,107 @@ namespace Roundtable_Hold_SCADA_HMI
             Controls.Add(_headerPanel);
         }
 
+        // =========================================================
+        // HEADER
+        // =========================================================
+
+        private void BuildHeader()
+        {
+            _headerPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 110,
+                BackColor = _headerColor,
+                Padding = new Padding(30, 15, 30, 15)
+            };
+
+            // Main application title.
+            Label applicationTitle = new Label
+            {
+                AutoSize = true,
+                Text = "ROUNDTABLE HOLD",
+                ForeColor = _goldColor,
+                Font = new Font(
+                    "Georgia",
+                    25F,
+                    FontStyle.Bold
+                ),
+                Location = new Point(30, 15)
+            };
+
+            // Subtitle beneath the title.
+            Label applicationSubtitle = new Label
+            {
+                AutoSize = true,
+                Text = "SCADA / HMI OPERATIONS CENTRE",
+                ForeColor = _secondaryTextColor,
+                Font = new Font(
+                    "Segoe UI",
+                    10F,
+                    FontStyle.Bold
+                ),
+                Location = new Point(34, 64)
+            };
+
+            // Heading above the overall status.
+            Label overallStatusTitle = new Label
+            {
+                AutoSize = true,
+                Text = "OVERALL SYSTEM STATUS",
+                ForeColor = _secondaryTextColor,
+                Font = new Font(
+                    "Segoe UI",
+                    9F,
+                    FontStyle.Bold
+                )
+            };
+
+            // Starts gray because no real room modules are connected.
+            _overallStatusLabel = new Label
+            {
+                AutoSize = true,
+                Text = "●  OFFLINE",
+                ForeColor = Color.Gray,
+                Font = new Font(
+                    "Segoe UI",
+                    16F,
+                    FontStyle.Bold
+                )
+            };
+
+            // Puts the status title and value into one vertical group.
+            FlowLayoutPanel statusArea = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                BackColor = Color.Transparent
+            };
+
+            statusArea.Controls.Add(overallStatusTitle);
+            statusArea.Controls.Add(_overallStatusLabel);
+
+            _headerPanel.Controls.Add(applicationTitle);
+            _headerPanel.Controls.Add(applicationSubtitle);
+            _headerPanel.Controls.Add(statusArea);
+
+            // Keeps the status area aligned to the right.
+            void PositionStatusArea()
+            {
+                statusArea.Left =
+                    _headerPanel.ClientSize.Width -
+                    statusArea.Width -
+                    40;
+
+                statusArea.Top = 22;
+            }
+
+            _headerPanel.Resize += (_, _) =>
+            {
+                PositionStatusArea();
+            };
+
+            PositionStatusArea();
+        }
+
