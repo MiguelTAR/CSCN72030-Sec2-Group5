@@ -396,4 +396,75 @@ namespace Roundtable_Hold_SCADA_HMI
             _selectedNavigationButton = selectedButton;
         }
 
+        // =========================================================
+        // CONTENT AREA
+        // =========================================================
+
+        // Creates the main content area where each page's content appears.
+        private void BuildContentArea()
+        {
+            _contentPanel = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = _backgroundColor,
+                Padding = new Padding(28)
+            };
+
+            _pageTitleLabel = new Label
+            {
+                AutoSize = true,
+                Text = "Roundtable Hold Overview",
+                ForeColor = _primaryTextColor,
+                Font = new Font(
+                    "Segoe UI",
+                    22F,
+                    FontStyle.Bold
+                ),
+                Location = new Point(28, 22)
+            };
+            // Description shown below the page heading.
+            _pageDescriptionLabel = new Label
+            {
+                AutoSize = true,
+                Text =
+                    "Monitor the current condition of every room.",
+                ForeColor = _secondaryTextColor,
+                Font = new Font("Segoe UI", 11F),
+                Location = new Point(32, 68)
+            };
+            // Area where each page's content appears.
+            _pageBodyPanel = new Panel
+            {
+                Location = new Point(28, 110),
+                BackColor = _panelColor,
+                BorderStyle = BorderStyle.FixedSingle,
+                Anchor =
+                    AnchorStyles.Top |
+                    AnchorStyles.Bottom |
+                    AnchorStyles.Left |
+                    AnchorStyles.Right
+            };
+
+            // Resize the page body when the main window changes size.
+            void ResizePageBody()
+            {
+                _pageBodyPanel.Width =
+                    _contentPanel.ClientSize.Width - 56;
+
+                _pageBodyPanel.Height =
+                    _contentPanel.ClientSize.Height - 138;
+            }
+
+            _contentPanel.Resize += (_, _) =>
+            {
+                ResizePageBody();
+            };
+
+            ResizePageBody();
+
+            _contentPanel.Controls.Add(_pageTitleLabel);
+            _contentPanel.Controls.Add(_pageDescriptionLabel);
+            _contentPanel.Controls.Add(_pageBodyPanel);
+        }
+
 
