@@ -474,48 +474,64 @@ namespace Roundtable_Hold_SCADA_HMI
 
         private void ShowOverviewPage()
         {
+            // Update the page heading.
             ChangePageHeading(
                 "Roundtable Hold Overview",
-                "Monitor the current condition of every room."
+                "Select a room to view its details and controls."
             );
 
+            // Remove the previous page content.
             _pageBodyPanel.Controls.Clear();
 
-            Label overviewMessage = new Label
+            // The main overview uses two rows:
+            // Row 1 = map and room cards
+            // Row 2 = recent events and active alarms
+            TableLayoutPanel overviewLayout = new TableLayoutPanel
             {
-                AutoSize = true,
-                Text =
-                    "Dashboard foundation is running.\n\n" +
-                    "The four live room-status cards " +
-                    "will be added next.",
-                ForeColor = _secondaryTextColor,
-                Font = new Font("Segoe UI", 14F),
-                TextAlign =
-                    ContentAlignment.MiddleCenter
+                Dock = DockStyle.Fill,
+                BackColor = _backgroundColor,
+                Padding = new Padding(12),
+
+                ColumnCount = 2,
+                RowCount = 2
             };
 
-            _pageBodyPanel.Controls.Add(overviewMessage);
+            // Large left section and smaller right section.
+            overviewLayout.ColumnStyles.Add(
+                new ColumnStyle(SizeType.Percent, 65F)
+            );
 
-            // Keep the message centered.
-            void CentreMessage()
-            {
-                overviewMessage.Left =
-                    (_pageBodyPanel.ClientSize.Width -
-                     overviewMessage.Width) / 2;
+            overviewLayout.ColumnStyles.Add(
+                new ColumnStyle(SizeType.Percent, 35F)
+            );
 
-                overviewMessage.Top =
-                    (_pageBodyPanel.ClientSize.Height -
-                     overviewMessage.Height) / 2;
-            }
+            // Main overview receives most of the vertical space.
+            overviewLayout.RowStyles.Add(
+                new RowStyle(SizeType.Percent, 68F)
+            );
 
-            _pageBodyPanel.Resize += (_, _) =>
-            {
-                CentreMessage();
-            };
+            // Events and alarms use the lower portion.
+            overviewLayout.RowStyles.Add(
+                new RowStyle(SizeType.Percent, 32F)
+            );
 
-            CentreMessage();
+            // Create each overview section.
+            Panel mapPanel = CreateRoundtableOverviewPanel();
+            Panel roomStatusPanel = CreateRoomStatusPanel();
+            Panel recentEventsPanel = CreateRecentEventsPanel();
+            Panel activeAlarmsPanel = CreateActiveAlarmsPanel();
+
+            overviewLayout.Controls.Add(mapPanel, 0, 0);
+            overviewLayout.Controls.Add(roomStatusPanel, 1, 0);
+            overviewLayout.Controls.Add(recentEventsPanel, 0, 1);
+            overviewLayout.Controls.Add(activeAlarmsPanel, 1, 1);
+
+            _pageBodyPanel.Controls.Add(overviewLayout);
         }
 
+        // ========================================================
+        // CENTRALIZED PANEL CREATION
+        // =========================================================
 
         // =========================================================
         // TEMPORARY MODULE PAGE
