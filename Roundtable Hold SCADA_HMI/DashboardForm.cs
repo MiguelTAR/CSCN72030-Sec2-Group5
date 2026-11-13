@@ -14,5 +14,10 @@ namespace Roundtable_Hold_SCADA_HMI
         {
             InitializeComponent();
         }
+
+        private void DashboardForm_Load(object sender, EventArgs e)
+        {
+
+        }
     }
 }
