@@ -76,4 +76,50 @@ namespace Roundtable_Hold_SCADA_HMI
         private Button? _selectedNavigationButton;
 
 
-        
+        // =========================================================
+        // FORM CONSTRUCTOR
+        // =========================================================
+
+        public DashboardForm()
+        {
+            // Loads the generated Windows Forms setup.
+            InitializeComponent();
+
+            // Configures the main application window.
+            ConfigureWindow();
+
+            // Creates the header, sidebar, and content area.
+            BuildDashboardLayout();
+
+            // Opens the overview page first.
+            ShowOverviewPage();
+        }
+
+        // =========================================================
+        // WINDOW CONFIGURATION
+        // =========================================================
+
+        private void ConfigureWindow()
+        {
+            // Text shown in the Windows title bar.
+            Text = "Roundtable Hold SCADA/HMI";
+
+            // Start in the centre of the screen.
+            StartPosition = FormStartPosition.CenterScreen;
+
+            // Starting window size.
+            Size = new Size(1400, 850);
+
+            // Prevent the window from becoming too small.
+            MinimumSize = new Size(1100, 700);
+
+            // Open maximized.
+            WindowState = FormWindowState.Maximized;
+
+            // Set the main background and font.
+            BackColor = _backgroundColor;
+            Font = new Font("Segoe UI", 10F);
+
+            // Run cleanup code before closing.
+            FormClosing += DashboardForm_FormClosing;
+        }
