@@ -903,6 +903,103 @@ namespace Roundtable_Hold_SCADA_HMI
             return outerPanel;
         }
 
+        // ========================================================
+        // ALARMS PANEL
+        // ========================================================
+
+        private Panel CreateActiveAlarmsPanel()
+        {
+            Panel outerPanel = CreateDashboardSection();
+
+            Label title = CreateSectionTitle("Active Alarms");
+
+            Label emptyMessage = new Label
+            {
+                AutoSize = true,
+                Text = "No active alarms.",
+                ForeColor = Color.Gray,
+                Font = new Font(
+                    "Segoe UI",
+                    11F,
+                    FontStyle.Italic
+                )
+            };
+
+            Button reportButton = new Button
+            {
+                Text = "Generate System Report",
+                Height = 40,
+                Width = 190,
+                Anchor =
+                    AnchorStyles.Bottom |
+                    AnchorStyles.Left,
+                FlatStyle = FlatStyle.Flat,
+                ForeColor = _primaryTextColor,
+                BackColor = Color.FromArgb(25, 50, 61),
+                Cursor = Cursors.Hand
+            };
+
+            reportButton.FlatAppearance.BorderColor =
+                Color.FromArgb(75, 98, 108);
+
+            reportButton.FlatAppearance.BorderSize = 1;
+
+            outerPanel.Controls.Add(title);
+            outerPanel.Controls.Add(emptyMessage);
+            outerPanel.Controls.Add(reportButton);
+
+            outerPanel.Resize += (_, _) =>
+            {
+                emptyMessage.Left =
+                    (outerPanel.ClientSize.Width -
+                     emptyMessage.Width) / 2;
+
+                emptyMessage.Top =
+                    (outerPanel.ClientSize.Height -
+                     emptyMessage.Height) / 2;
+
+                reportButton.Left = 18;
+
+                reportButton.Top =
+                    outerPanel.ClientSize.Height -
+                    reportButton.Height -
+                    14;
+            };
+
+            return outerPanel;
+        }
+
+        // =========================================================
+        // DASHBOARD SECTION CREATION
+        // =========================================================
+
+        private Panel CreateDashboardSection()
+        {
+            return new Panel
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(6),
+                Padding = new Padding(12),
+                BackColor = _panelColor,
+                BorderStyle = BorderStyle.FixedSingle
+            };
+        }
+
+        private Label CreateSectionTitle(string title)
+        {
+            return new Label
+            {
+                AutoSize = true,
+                Text = title,
+                ForeColor = _primaryTextColor,
+                Font = new Font(
+                    "Segoe UI",
+                    13F,
+                    FontStyle.Bold
+                ),
+                Location = new Point(16, 14)
+            };
+        }
 
         // =========================================================
         // NAVIGATION EVENTS
