@@ -37,7 +37,6 @@
             ClientSize = new Size(800, 450);
             Name = "DashboardForm";
             Text = "DashboardForm";
-            Load += DashboardForm_Load;
             ResumeLayout(false);
         }
 
