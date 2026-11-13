@@ -532,6 +532,103 @@ namespace Roundtable_Hold_SCADA_HMI
         // ========================================================
         // CENTRALIZED PANEL CREATION
         // =========================================================
+        private Panel CreateRoundtableOverviewPanel()
+        {
+            Panel outerPanel = CreateDashboardSection();
+
+            Label sectionTitle = CreateSectionTitle(
+                "Roundtable Hold Overview"
+            );
+
+            Label sectionDescription = new Label
+            {
+                AutoSize = true,
+                Text = "All connected rooms return information to this central hub.",
+                ForeColor = _secondaryTextColor,
+                Font = new Font("Segoe UI", 9.5F),
+                Location = new Point(18, 45)
+            };
+
+            // This is a placeholder for the future visual map.
+            Panel mapPlaceholder = new Panel
+            {
+                BackColor = Color.FromArgb(10, 25, 33),
+                BorderStyle = BorderStyle.FixedSingle,
+                Location = new Point(18, 78),
+                Anchor =
+                    AnchorStyles.Top |
+                    AnchorStyles.Bottom |
+                    AnchorStyles.Left |
+                    AnchorStyles.Right
+            };
+
+            Label mapTitle = new Label
+            {
+                AutoSize = true,
+                Text = "ROUNDTABLE HOLD",
+                ForeColor = _goldColor,
+                Font = new Font(
+                    "Georgia",
+                    19F,
+                    FontStyle.Bold
+                ),
+                TextAlign = ContentAlignment.MiddleCenter
+            };
+
+            Label mapDescription = new Label
+            {
+                AutoSize = true,
+                Text =
+                    "Central Operations Hub\n\n" +
+                    "Forge  •  Fia's Chamber\n" +
+                    "Gideon's Library  •  Grand Hall",
+                ForeColor = _secondaryTextColor,
+                Font = new Font("Segoe UI", 12F),
+                TextAlign = ContentAlignment.MiddleCenter
+            };
+
+            mapPlaceholder.Controls.Add(mapTitle);
+            mapPlaceholder.Controls.Add(mapDescription);
+
+            // Resize and centre the placeholder text.
+            void PositionMapContent()
+            {
+                mapPlaceholder.Width =
+                    outerPanel.ClientSize.Width - 36;
+
+                mapPlaceholder.Height =
+                    outerPanel.ClientSize.Height - 96;
+
+                mapTitle.Left =
+                    (mapPlaceholder.ClientSize.Width -
+                     mapTitle.Width) / 2;
+
+                mapTitle.Top =
+                    (mapPlaceholder.ClientSize.Height -
+                     mapTitle.Height -
+                     mapDescription.Height - 25) / 2;
+
+                mapDescription.Left =
+                    (mapPlaceholder.ClientSize.Width -
+                     mapDescription.Width) / 2;
+
+                mapDescription.Top =
+                    mapTitle.Bottom + 20;
+            }
+
+            outerPanel.Resize += (_, _) =>
+            {
+                PositionMapContent();
+            };
+
+            outerPanel.Controls.Add(sectionTitle);
+            outerPanel.Controls.Add(sectionDescription);
+            outerPanel.Controls.Add(mapPlaceholder);
+
+            PositionMapContent();
+
+            return outerPanel;
+        }
 
         // =========================================================
         // TEMPORARY MODULE PAGE
