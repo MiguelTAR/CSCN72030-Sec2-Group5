@@ -468,3 +468,53 @@ namespace Roundtable_Hold_SCADA_HMI
         }
 
 
+        // =========================================================
+        // OVERVIEW PAGE
+        // =========================================================
+
+        private void ShowOverviewPage()
+        {
+            ChangePageHeading(
+                "Roundtable Hold Overview",
+                "Monitor the current condition of every room."
+            );
+
+            _pageBodyPanel.Controls.Clear();
+
+            Label overviewMessage = new Label
+            {
+                AutoSize = true,
+                Text =
+                    "Dashboard foundation is running.\n\n" +
+                    "The four live room-status cards " +
+                    "will be added next.",
+                ForeColor = _secondaryTextColor,
+                Font = new Font("Segoe UI", 14F),
+                TextAlign =
+                    ContentAlignment.MiddleCenter
+            };
+
+            _pageBodyPanel.Controls.Add(overviewMessage);
+
+            // Keep the message centered.
+            void CentreMessage()
+            {
+                overviewMessage.Left =
+                    (_pageBodyPanel.ClientSize.Width -
+                     overviewMessage.Width) / 2;
+
+                overviewMessage.Top =
+                    (_pageBodyPanel.ClientSize.Height -
+                     overviewMessage.Height) / 2;
+            }
+
+            _pageBodyPanel.Resize += (_, _) =>
+            {
+                CentreMessage();
+            };
+
+            CentreMessage();
+        }
+
+
+
