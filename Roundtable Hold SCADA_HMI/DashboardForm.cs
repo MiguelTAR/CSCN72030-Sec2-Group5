@@ -687,7 +687,168 @@ namespace Roundtable_Hold_SCADA_HMI
         // ========================================================
         // ROOM STATUS PANEL
         // =======================================================
+        private Panel CreateRoomStatusPanel()
+        {
+            Panel outerPanel = CreateDashboardSection();
 
+            Label title = CreateSectionTitle("Room Status");
+
+            TableLayoutPanel roomCards = new TableLayoutPanel
+            {
+                ColumnCount = 1,
+                RowCount = 4,
+                Dock = DockStyle.Fill,
+                Padding = new Padding(12, 52, 12, 12),
+                BackColor = Color.Transparent
+            };
+
+            // Give each room card equal space.
+            for (int index = 0; index < 4; index++)
+            {
+                roomCards.RowStyles.Add(
+                    new RowStyle(SizeType.Percent, 25F)
+                );
+            }
+
+            roomCards.Controls.Add(
+                CreateRoomStatusCard(
+                    "Forge System",
+                    "Weapon Production",
+                    "Temperature: --\nFuel: --\nProduction: --"
+                ),
+                0,
+                0
+            );
+
+            roomCards.Controls.Add(
+                CreateRoomStatusCard(
+                    "Fia's Chamber",
+                    "Recovery and Rest",
+                    "Occupancy: --\nTemperature: --\nRecovery: --"
+                ),
+                0,
+                1
+            );
+
+            roomCards.Controls.Add(
+                CreateRoomStatusCard(
+                    "Gideon's Library",
+                    "Intelligence and Archives",
+                    "Storage: --\nIntegrity: --\nCorrupted: --"
+                ),
+                0,
+                2
+            );
+
+            roomCards.Controls.Add(
+                CreateRoomStatusCard(
+                    "Grand Hall",
+                    "Security and Access",
+                    "Occupancy: --\nThreat Level: --\nDoors: --"
+                ),
+                0,
+                3
+            );
+
+            outerPanel.Controls.Add(roomCards);
+            outerPanel.Controls.Add(title);
+
+            return outerPanel;
+        }
+
+        // ========================================================
+        // ROOM STATUS CARD
+        // =======================================================
+
+        private Panel CreateRoomStatusCard(
+    string roomName,
+    string roomPurpose,
+    string telemetryText)
+        {
+            Panel card = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, 0, 9),
+                BackColor = Color.FromArgb(18, 39, 49),
+                BorderStyle = BorderStyle.FixedSingle
+            };
+
+            // Gray line represents an Offline module.
+            Panel statusIndicator = new Panel
+            {
+                BackColor = Color.Gray,
+                Width = 5,
+                Dock = DockStyle.Left
+            };
+
+            Label nameLabel = new Label
+            {
+                AutoSize = true,
+                Text = roomName,
+                ForeColor = _primaryTextColor,
+                Font = new Font(
+                    "Segoe UI",
+                    11F,
+                    FontStyle.Bold
+                ),
+                Location = new Point(18, 12)
+            };
+
+            Label purposeLabel = new Label
+            {
+                AutoSize = true,
+                Text = roomPurpose,
+                ForeColor = _secondaryTextColor,
+                Font = new Font("Segoe UI", 8.5F),
+                Location = new Point(19, 38)
+            };
+
+            Label statusLabel = new Label
+            {
+                AutoSize = true,
+                Text = "●  OFFLINE",
+                ForeColor = Color.Gray,
+                Font = new Font(
+                    "Segoe UI",
+                    9F,
+                    FontStyle.Bold
+                ),
+                Location = new Point(18, 61)
+            };
+
+            Label telemetryLabel = new Label
+            {
+                AutoSize = true,
+                Text = telemetryText,
+                ForeColor = _secondaryTextColor,
+                Font = new Font("Segoe UI", 8.5F),
+                TextAlign = ContentAlignment.MiddleLeft,
+                Anchor =
+                    AnchorStyles.Top |
+                    AnchorStyles.Right
+            };
+
+            card.Controls.Add(statusIndicator);
+            card.Controls.Add(nameLabel);
+            card.Controls.Add(purposeLabel);
+            card.Controls.Add(statusLabel);
+            card.Controls.Add(telemetryLabel);
+
+            // Keep telemetry aligned to the right side.
+            card.Resize += (_, _) =>
+            {
+                telemetryLabel.Left =
+                    card.ClientSize.Width -
+                    telemetryLabel.Width -
+                    18;
+
+                telemetryLabel.Top =
+                    (card.ClientSize.Height -
+                     telemetryLabel.Height) / 2;
+            };
+
+            return card;
+        }
 
 
         // =========================================================
