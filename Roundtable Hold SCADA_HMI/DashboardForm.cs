@@ -571,5 +571,98 @@ namespace Roundtable_Hold_SCADA_HMI
             _pageDescriptionLabel.Text = description;
         }
 
+        // =========================================================
+        // NAVIGATION EVENTS
+        // =========================================================
+
+        private void OverviewButton_Click(
+            object? sender,
+            EventArgs e)
+        {
+            SelectNavigationButton((Button)sender!);
+            ShowOverviewPage();
+        }
+
+        private void ForgeButton_Click(
+            object? sender,
+            EventArgs e)
+        {
+            SelectNavigationButton((Button)sender!);
+
+            ShowTemporaryPage(
+                "Forge System",
+                "Weapon production, temperature and fuel.",
+                "The Forge monitoring and control page " +
+                "will be developed here."
+            );
+        }
+
+        private void ChamberButton_Click(
+            object? sender,
+            EventArgs e)
+        {
+            SelectNavigationButton((Button)sender!);
+
+            ShowTemporaryPage(
+                "Fia's Chamber",
+                "Recovery, occupancy and environmental conditions.",
+                "The Fia's Chamber monitoring and control page " +
+                "will be developed here."
+            );
+        }
+
+        private void LibraryButton_Click(
+            object? sender,
+            EventArgs e)
+        {
+            SelectNavigationButton((Button)sender!);
+
+            ShowTemporaryPage(
+                "Gideon's Library",
+                "Archive capacity, integrity and research activity.",
+                "The Library monitoring and control page " +
+                "will be developed here."
+            );
+        }
+
+        private void GrandHallButton_Click(
+            object? sender,
+            EventArgs e)
+        {
+            SelectNavigationButton((Button)sender!);
+
+            ShowTemporaryPage(
+                "Grand Hall",
+                "Security, access, occupancy and emergency status.",
+                "The Grand Hall monitoring and control page " +
+                "will be developed here."
+            );
+        }
+
+        private void EventHistoryButton_Click(
+            object? sender,
+            EventArgs e)
+        {
+            SelectNavigationButton((Button)sender!);
+
+            ShowTemporaryPage(
+                "Event History",
+                "Review telemetry, alarms and control actions.",
+                "SQLite event history will be displayed here."
+            );
+        }
+
+        private void SettingsButton_Click(
+            object? sender,
+            EventArgs e)
+        {
+            SelectNavigationButton((Button)sender!);
+
+            ShowTemporaryPage(
+                "System Settings",
+                "Configure dashboard and monitoring preferences.",
+                "Application settings will be displayed here."
+            );
+        }
 
 
