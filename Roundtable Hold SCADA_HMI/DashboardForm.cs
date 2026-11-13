@@ -852,6 +852,59 @@ namespace Roundtable_Hold_SCADA_HMI
 
 
         // =========================================================
+        // EVENT HISTORY PANEL
+        // =========================================================
+        private Panel CreateRecentEventsPanel()
+        {
+            Panel outerPanel = CreateDashboardSection();
+
+            Label title = CreateSectionTitle("Recent Events");
+
+            Label headings = new Label
+            {
+                Text = "Time              Source                   Type                    Message",
+                ForeColor = _secondaryTextColor,
+                Font = new Font(
+                    "Segoe UI",
+                    9F,
+                    FontStyle.Bold
+                ),
+                AutoSize = true,
+                Location = new Point(18, 52)
+            };
+
+            Label emptyMessage = new Label
+            {
+                AutoSize = true,
+                Text = "No events have been recorded.",
+                ForeColor = Color.Gray,
+                Font = new Font(
+                    "Segoe UI",
+                    11F,
+                    FontStyle.Italic
+                )
+            };
+
+            outerPanel.Controls.Add(title);
+            outerPanel.Controls.Add(headings);
+            outerPanel.Controls.Add(emptyMessage);
+
+            outerPanel.Resize += (_, _) =>
+            {
+                emptyMessage.Left =
+                    (outerPanel.ClientSize.Width -
+                     emptyMessage.Width) / 2;
+
+                emptyMessage.Top =
+                    (outerPanel.ClientSize.Height -
+                     emptyMessage.Height) / 2;
+            };
+
+            return outerPanel;
+        }
+
+
+        // =========================================================
         // NAVIGATION EVENTS
         // =========================================================
 
