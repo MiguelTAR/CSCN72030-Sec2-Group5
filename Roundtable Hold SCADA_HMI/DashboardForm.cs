@@ -123,3 +123,29 @@ namespace Roundtable_Hold_SCADA_HMI
             // Run cleanup code before closing.
             FormClosing += DashboardForm_FormClosing;
         }
+
+        // =========================================================
+        // BUILD THE MAIN LAYOUT
+        // =========================================================
+
+        private void BuildDashboardLayout()
+        {
+            // Removes anything added to the blank form.
+            Controls.Clear();
+
+            BuildHeader();
+            BuildSidebar();
+            BuildContentArea();
+
+            /*
+             * Control order matters:
+             *
+             * Content fills the remaining space.
+             * Sidebar stays on the left.
+             * Header stays at the top.
+             */
+            Controls.Add(_contentPanel);
+            Controls.Add(_sidebarPanel);
+            Controls.Add(_headerPanel);
+        }
+
