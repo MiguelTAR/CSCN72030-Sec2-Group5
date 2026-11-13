@@ -253,3 +253,147 @@ namespace Roundtable_Hold_SCADA_HMI
             PositionStatusArea();
         }
 
+        // =========================================================
+        // SIDEBAR
+        // =========================================================
+
+        private void BuildSidebar()
+        {
+            _sidebarPanel = new Panel
+            {
+                Dock = DockStyle.Left,
+                Width = 230,
+                BackColor = _sidebarColor,
+                Padding = new Padding(15, 24, 15, 15)
+            };
+
+            // Holds all navigation buttons vertically.
+            FlowLayoutPanel navigationPanel =
+                new FlowLayoutPanel
+                {
+                    Dock = DockStyle.Fill,
+                    FlowDirection = FlowDirection.TopDown,
+                    WrapContents = false,
+                    AutoScroll = true,
+                    BackColor = Color.Transparent
+                };
+
+            Button overviewButton =
+                CreateNavigationButton(
+                    "⌂   Overview",
+                    OverviewButton_Click
+                );
+
+            Button forgeButton =
+                CreateNavigationButton(
+                    "⚒   Forge",
+                    ForgeButton_Click
+                );
+
+            Button chamberButton =
+                CreateNavigationButton(
+                    "✦   Fia's Chamber",
+                    ChamberButton_Click
+                );
+
+            Button libraryButton =
+                CreateNavigationButton(
+                    "▤   Gideon's Library",
+                    LibraryButton_Click
+                );
+
+            Button grandHallButton =
+                CreateNavigationButton(
+                    "◆   Grand Hall",
+                    GrandHallButton_Click
+                );
+
+            Button eventHistoryButton =
+                CreateNavigationButton(
+                    "☷   Event History",
+                    EventHistoryButton_Click
+                );
+
+            Button settingsButton =
+                CreateNavigationButton(
+                    "⚙   System Settings",
+                    SettingsButton_Click
+                );
+
+            navigationPanel.Controls.Add(overviewButton);
+            navigationPanel.Controls.Add(forgeButton);
+            navigationPanel.Controls.Add(chamberButton);
+            navigationPanel.Controls.Add(libraryButton);
+            navigationPanel.Controls.Add(grandHallButton);
+            navigationPanel.Controls.Add(eventHistoryButton);
+            navigationPanel.Controls.Add(settingsButton);
+
+            _sidebarPanel.Controls.Add(navigationPanel);
+
+            // Highlight Overview when the application opens.
+            SelectNavigationButton(overviewButton);
+        }
+
+
+        // Creates one consistently styled navigation button.
+        private Button CreateNavigationButton(
+            string text,
+            EventHandler clickAction)
+        {
+            Button button = new Button
+            {
+                Text = text,
+                Width = 195,
+                Height = 52,
+                Margin = new Padding(0, 0, 0, 8),
+                Padding = new Padding(14, 0, 0, 0),
+                FlatStyle = FlatStyle.Flat,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Cursor = Cursors.Hand,
+                ForeColor = _primaryTextColor,
+                BackColor = _sidebarColor,
+                Font = new Font(
+                    "Segoe UI",
+                    10.5F
+                )
+            };
+
+            // Remove the default Windows button outline.
+            button.FlatAppearance.BorderSize = 0;
+
+            // Change colour when the pointer is over the button.
+            button.FlatAppearance.MouseOverBackColor =
+                _hoverColor;
+
+            // Connect the button to its event method.
+            button.Click += clickAction;
+
+            return button;
+        }
+
+
+        // Highlights the selected navigation button.
+        private void SelectNavigationButton(
+            Button selectedButton)
+        {
+            // Restore the previous button to its normal style.
+            if (_selectedNavigationButton != null)
+            {
+                _selectedNavigationButton.BackColor =
+                    _sidebarColor;
+
+                _selectedNavigationButton.ForeColor =
+                    _primaryTextColor;
+            }
+
+            // Highlight the newly selected button.
+            selectedButton.BackColor =
+                _selectedButtonColor;
+
+            selectedButton.ForeColor =
+                _goldColor;
+
+            _selectedNavigationButton = selectedButton;
+        }
+
+
