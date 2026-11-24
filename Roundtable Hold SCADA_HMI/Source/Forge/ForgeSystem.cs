@@ -108,7 +108,14 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
                 return "Cannot start: equipment health is too low.";
             }
 
-            // For now just switch production on.
+            // Safety check: don't start if the forge is dangerously hot.
+            if (Temperature >= 850)
+            {
+                // Refuse and explain why.
+                return "Cannot start: temperature is too high.";
+            }
+
+            // All checks passed, so switch production on.
             Production_status = "active";
             return "Production started.";
         }
