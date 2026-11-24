@@ -223,6 +223,22 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             return $"Temperature set to {target}C.";
         }
 
+        // Command: lets a worker change the temperature limits on the card.
+        // "warning" and "critical" are the new numbers the worker types in.
+        public string ChangeTemperatureLimits(int warning, int critical)
+        {
+            // The warning number must be lower than the critical number.
+            if (warning >= critical)
+            {
+                return "Invalid limits: warning must be lower than critical.";
+            }
+
+            // Safe: write the new numbers onto the card and report back.
+            Config.Temp_warning = warning;
+            Config.Temp_critical = critical;
+            return $"Temperature limits set: Warning above {warning}C, Critical at {critical}C.";
+        }
+
         public void ReadNextRow()
         {
             // If the forge is switched off, don't read anything.
