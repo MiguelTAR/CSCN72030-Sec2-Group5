@@ -154,6 +154,17 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             return "Production stopped.";
         }
 
+        // Command: the big red button. Stops everything immediately.
+        public string EmergencyShutdown()
+        {
+            // No checks here: an emergency stop must always work.
+            Production_status = "emergency_stopped";
+
+            // Stop reading new data until the forge is reset.
+            Is_monitoring = false;
+            return "EMERGENCY SHUTDOWN: forge stopped.";
+        }
+
 
         public void ReadNextRow()
         {
