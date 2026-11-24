@@ -83,7 +83,16 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             };
         }
 
-        
+        // Command: tries to start the forge's production.
+        // Returns a message saying whether it worked or why not.
+        public string StartProduction()
+        {
+            // For now just switch production on.
+            Production_status = "active";
+            return "Production started.";
+        }
+
+
         public void ReadNextRow()
         {
             // If the forge is switched off, don't read anything.
