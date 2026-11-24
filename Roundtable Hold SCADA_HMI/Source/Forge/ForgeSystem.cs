@@ -32,12 +32,27 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
         string[] Csv_lines;
 
+       
+
+        // Runs once when the forge is created.
         public ForgeSystem()
         {
-
-            Csv_lines = File.ReadAllLines("Source/Forge/ForgeData.csv");
-
+            Initialize();
         }
+
+        // Gets the forge ready before monitoring starts.
+        // Loads every line of the CSV into memory and goes back to row 1.
+        public void Initialize()
+        {
+            // Look for the CSV next to the running program,
+            // so it also works in the built app outside Visual Studio.
+            string path = Path.Combine(AppContext.BaseDirectory, "Source", "Forge", "ForgeData.csv");
+
+            Csv_lines = File.ReadAllLines(path);
+            Current_row = 1;
+        }
+
+
 
         public void ReadNextRow()
         {
