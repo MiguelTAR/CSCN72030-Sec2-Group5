@@ -264,12 +264,12 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
 
 
-            if (Fuel_level < 30)
+            if (Fuel_level < Config.Fuel_critical)
             {
                 Fuel_level_status = "Critical";
             }
 
-            else if (Fuel_level <= 50)
+            else if (Fuel_level <= Config.Fuel_warning)
             {
                 Fuel_level_status = "Warning";
             }
