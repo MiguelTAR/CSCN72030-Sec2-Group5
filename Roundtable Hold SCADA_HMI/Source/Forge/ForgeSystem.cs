@@ -120,6 +120,20 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             return "Production started.";
         }
 
+        // Command: pauses production for a short break.
+        public string PauseProduction()
+        {
+            // You can only pause something that is running.
+            if (Production_status != "active")
+            {
+                return "Cannot pause: production is not running.";
+            }
+
+            // Pause it and report back.
+            Production_status = "paused";
+            return "Production paused.";
+        }
+
 
         public void ReadNextRow()
         {
