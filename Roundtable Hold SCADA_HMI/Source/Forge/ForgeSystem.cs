@@ -250,12 +250,12 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
         public void CheckStatus()
         {
-            if (Temperature >= 850)
+            if (Temperature >= Config.Temp_critical)
             {
                 Temperature_status = "Critical";
             }
 
-            else if (Temperature > 800)
+            else if (Temperature > Config.Temp_warning)
             {
                 Temperature_status = "Warning";
             }
