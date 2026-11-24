@@ -277,12 +277,12 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             else { Fuel_level_status = "Normal"; }
 
 
-            if (Equipment_health <= 50)
+            if (Equipment_health <= Config.Health_critical)
             {
                 Equipment_health_status = "Critical";
             }
 
-            else if (Equipment_health <= 70)
+            else if (Equipment_health <= Config.Health_warning)
             {
                 Equipment_health_status = "Warning";
             }
