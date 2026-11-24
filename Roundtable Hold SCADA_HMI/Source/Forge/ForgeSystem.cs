@@ -99,6 +99,23 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
             else { Equipment_health_status = "Normal"; }
 
+            // Work out the overall forge condition.
+            // The worst label wins: one Critical makes the whole forge Critical.
+            if (Temperature_status == "Critical" || Fuel_level_status == "Critical" || Equipment_health_status == "Critical")
+            {
+                Status = DeviceStatus.Critical;
+            }
+            // If nothing is Critical but something is Warning, the forge is Warning.
+            else if (Temperature_status == "Warning" || Fuel_level_status == "Warning" || Equipment_health_status == "Warning")
+            {
+                Status = DeviceStatus.Warning;
+            }
+            // Otherwise everything is fine.
+            else
+            {
+                Status = DeviceStatus.Normal;
+            }
+
 
         }
 
