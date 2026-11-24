@@ -30,6 +30,9 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
         int Current_row = 1;
 
+        // True while the forge is reading data, false when stopped.
+        bool Is_monitoring = false;
+
         string[] Csv_lines;
 
        
@@ -52,10 +55,26 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             Current_row = 1;
         }
 
+        // Switches the forge on so it starts reading data.
+        public void StartMonitoring()
+        {
+            Is_monitoring = true;
+        }
 
+        // Switches the forge off so it stops reading data.
+        public void StopMonitoring()
+        {
+            Is_monitoring = false;
+        }
 
         public void ReadNextRow()
         {
+            // If the forge is switched off, don't read anything.
+            if (!Is_monitoring)
+            {
+                return;
+            }
+
             string Row_text = Csv_lines[Current_row];
             string[] Row_values = Row_text.Split(',');
             Temperature = int.Parse(Row_values[0]);
