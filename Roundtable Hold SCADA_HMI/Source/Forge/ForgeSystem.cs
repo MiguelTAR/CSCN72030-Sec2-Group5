@@ -94,6 +94,14 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
                 return "Cannot start: forge is emergency stopped.";
             }
 
+            // Safety check: don't start if fuel is critically low.
+            if (Fuel_level < 30)
+            {
+                // Refuse and explain why.
+                return "Cannot start: fuel is too low.";
+            }
+
+
             // For now just switch production on.
             Production_status = "active";
             return "Production started.";
