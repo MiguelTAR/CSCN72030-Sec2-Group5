@@ -77,6 +77,8 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
                 DeviceId = DeviceId,
                 DeviceName = DeviceName,
                 Status = Status,
+                // One line of readings for the dashboard to display.
+                Summary = $"Temp: {Temperature}C | Fuel: {Fuel_level}% | Health: {Equipment_health}% | Production: {Production_status}",
                 Timestamp = DateTime.Now
             };
         }
