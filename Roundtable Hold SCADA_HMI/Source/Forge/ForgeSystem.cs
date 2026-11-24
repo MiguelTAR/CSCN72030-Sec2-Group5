@@ -23,6 +23,10 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
         // The temperature the worker wants. Separate from the real reading.
         public int? Target_temperature = null;
+
+        // The forge's limit card. All checks read their numbers from here.
+        public ForgeConfiguration Config = new ForgeConfiguration();
+
         public int Fuel_level;
         public int Equipment_health;
         public string Production_status = "stopped";
