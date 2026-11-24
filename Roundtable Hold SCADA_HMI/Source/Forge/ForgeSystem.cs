@@ -22,7 +22,7 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         public int Temperature;
 
         // The temperature the worker wants. Separate from the real reading.
-        public int Target_temperature = 750;
+        public int? Target_temperature = null;
         public int Fuel_level;
         public int Equipment_health;
         public string Production_status = "stopped";
@@ -75,13 +75,16 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         // Packs the forge's latest information for the dashboard.
         public DeviceTelemetry GetTelemetry()
         {
+            // Show the target only if a worker has set one; otherwise show nothing.
+            string Target_text = Target_temperature.HasValue ? $" (Target: {Target_temperature}C)" : "";
+
             return new DeviceTelemetry
             {
                 DeviceId = DeviceId,
                 DeviceName = DeviceName,
                 Status = Status,
                 // One line of readings for the dashboard to display.
-                Summary = $"Temp: {Temperature}C | Fuel: {Fuel_level}% | Health: {Equipment_health}% | Production: {Production_status}",
+                Summary = $"Temp: {Temperature}C{Target_text} | Fuel: {Fuel_level}% | Health: {Equipment_health}% | Production: {Production_status}",
                 Timestamp = DateTime.Now
             };
         }
