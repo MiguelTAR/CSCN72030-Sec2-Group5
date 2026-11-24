@@ -101,6 +101,12 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
                 return "Cannot start: fuel is too low.";
             }
 
+            // Safety check: don't start if equipment health is critical.
+            if (Equipment_health <= 50)
+            {
+                // Refuse and explain why.
+                return "Cannot start: equipment health is too low.";
+            }
 
             // For now just switch production on.
             Production_status = "active";
