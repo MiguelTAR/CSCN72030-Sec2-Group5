@@ -33,9 +33,10 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         // True while the forge is reading data, false when stopped.
         bool Is_monitoring = false;
 
-        string[] Csv_lines;
+        // Starts as an empty list; Initialize fills it from the CSV.
+        string[] Csv_lines = Array.Empty<string>();
 
-       
+
 
         // Runs once when the forge is created.
         public ForgeSystem()
