@@ -68,6 +68,20 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             Is_monitoring = false;
         }
 
+
+        // Packs the forge's latest information for the dashboard.
+        public DeviceTelemetry GetTelemetry()
+        {
+            return new DeviceTelemetry
+            {
+                DeviceId = DeviceId,
+                DeviceName = DeviceName,
+                Status = Status,
+                Timestamp = DateTime.Now
+            };
+        }
+
+        
         public void ReadNextRow()
         {
             // If the forge is switched off, don't read anything.
@@ -133,6 +147,8 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             }
 
             else { Equipment_health_status = "Normal"; }
+
+
 
             // Work out the overall forge condition.
             // The worst label wins: one Critical makes the whole forge Critical.
