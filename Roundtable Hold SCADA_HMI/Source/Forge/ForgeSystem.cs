@@ -213,9 +213,9 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             }
 
             // Reject anything at or above the critical level.
-            if (target >= 850)
+            if (target >= Config.Temp_critical)
             {
-                return "Invalid temperature: must be below 850.";
+                return $"Invalid temperature: must be below {Config.Temp_critical}.";
             }
 
             // Safe: apply the new temperature and report back.
