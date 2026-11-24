@@ -20,6 +20,13 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         // Fuel below this is Critical.
         public int Fuel_critical = 30;
 
+        // --- Equipment health limits ---
+        // Health at or below this is a Warning.
+        public int Health_warning = 70;
+
+        // Health at or below this is Critical.
+        public int Health_critical = 50;
+
     }
 
 }
