@@ -87,6 +87,13 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         // Returns a message saying whether it worked or why not.
         public string StartProduction()
         {
+            // Safety check: don't restart after an emergency stop.
+            if (Production_status == "emergency_stopped")
+            {
+                // Refuse and explain why.
+                return "Cannot start: forge is emergency stopped.";
+            }
+
             // For now just switch production on.
             Production_status = "active";
             return "Production started.";
