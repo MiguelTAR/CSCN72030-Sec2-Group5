@@ -20,6 +20,9 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         // Only the forge can change it (private set); others can only read it.
         public DeviceStatus Status { get; private set; } = DeviceStatus.Offline;
         public int Temperature;
+
+        // The temperature the worker wants. Separate from the real reading.
+        public int Target_temperature = 750;
         public int Fuel_level;
         public int Equipment_health;
         public string Production_status = "stopped";
@@ -186,6 +189,32 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             return "Emergency cleared. Forge is stopped and ready.";
         }
 
+        // Command: sets the forge to a new target temperature (US-02).
+        // "target" is the number the worker types in.
+        public string AdjustTemperature(int target)
+        {
+            // No changes allowed during an emergency stop.
+            if (Production_status == "emergency_stopped")
+            {
+                return "Cannot adjust: forge is emergency stopped.";
+            }
+
+            // Reject numbers that make no sense, like below 0.
+            if (target < 0)
+            {
+                return "Invalid temperature: cannot be below 0.";
+            }
+
+            // Reject anything at or above the critical level.
+            if (target >= 850)
+            {
+                return "Invalid temperature: must be below 850.";
+            }
+
+            // Safe: apply the new temperature and report back.
+            Target_temperature = target;
+            return $"Temperature set to {target}C.";
+        }
 
         public void ReadNextRow()
         {
