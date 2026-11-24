@@ -9,8 +9,16 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 {
     internal class ForgeSystem
     {
+        // Unique ID for the forge, used by the dashboard to tell systems apart.
         public string DeviceId { get; } = "FORGE-001";
+
+        // Name shown on the dashboard.
         public string DeviceName { get; } = "Forge";
+
+        // Overall forge condition: Offline, Normal, Warning or Critical.
+        // Starts Offline because no data has been read yet.
+        // Only the forge can change it (private set); others can only read it.
+        public DeviceStatus Status { get; private set; } = DeviceStatus.Offline;
         public int Temperature;
         public int Fuel_level;
         public int Equipment_health;
