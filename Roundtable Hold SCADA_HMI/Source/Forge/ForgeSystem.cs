@@ -10,6 +10,7 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
     internal class ForgeSystem
     {
         public string DeviceId { get; } = "FORGE-001";
+        public string DeviceName { get; } = "Forge";
         public int Temperature;
         public int Fuel_level;
         public int Equipment_health;
