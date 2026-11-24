@@ -105,21 +105,21 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             }
 
             // Safety check: don't start if fuel is critically low.
-            if (Fuel_level < 30)
+            if (Fuel_level < Config.Fuel_critical)
             {
                 // Refuse and explain why.
                 return "Cannot start: fuel is too low.";
             }
 
             // Safety check: don't start if equipment health is critical.
-            if (Equipment_health <= 50)
+            if (Equipment_health <= Config.Health_critical)
             {
                 // Refuse and explain why.
                 return "Cannot start: equipment health is too low.";
             }
 
             // Safety check: don't start if the forge is dangerously hot.
-            if (Temperature >= 850)
+            if (Temperature >= Config.Temp_critical)
             {
                 // Refuse and explain why.
                 return "Cannot start: temperature is too high.";
