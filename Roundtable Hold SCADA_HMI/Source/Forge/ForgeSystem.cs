@@ -165,6 +165,27 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             return "EMERGENCY SHUTDOWN: forge stopped.";
         }
 
+        // Command: clears an emergency stop once the problem is fixed.
+        public string ResetEmergency()
+        {
+            // Only reset if there actually was an emergency.
+            if (Production_status != "emergency_stopped")
+            {
+                return "Nothing to reset: no emergency stop is active.";
+            }
+
+            // Don't reset while anything is still dangerous.
+            if (Status == DeviceStatus.Critical)
+            {
+                return "Cannot reset: a reading is still critical.";
+            }
+
+            // Safe again: unlock the forge, but leave it stopped.
+            Production_status = "stopped";
+            Is_monitoring = true;
+            return "Emergency cleared. Forge is stopped and ready.";
+        }
+
 
         public void ReadNextRow()
         {
