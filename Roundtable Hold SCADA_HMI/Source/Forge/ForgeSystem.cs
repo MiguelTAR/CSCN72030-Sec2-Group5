@@ -134,6 +134,26 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             return "Production paused.";
         }
 
+        // Command: stops production completely.
+        public string StopProduction()
+        {
+            // Already stopped, so nothing to do.
+            if (Production_status == "stopped")
+            {
+                return "Production is already stopped.";
+            }
+
+            // An emergency stop must be cleared with ResetEmergency, not here.
+            if (Production_status == "emergency_stopped")
+            {
+                return "Cannot stop: use reset after an emergency stop.";
+            }
+
+            // Stop it and report back.
+            Production_status = "stopped";
+            return "Production stopped.";
+        }
+
 
         public void ReadNextRow()
         {
