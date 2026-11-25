@@ -100,49 +100,6 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         }
 
         
-
-        // Command: the big red button. Stops everything immediately.
-        public string EmergencyShutdown()
-        {
-            // No checks here: an emergency stop must always work.
-            Production_status = "emergency_stopped";
-
-            // A worker pressed a button, so stop following the CSV.
-            Manual_mode = true;
-
-            // Keep reading sensors so we can see when it's safe to reset.
-            // Removed: Is_monitoring = false;
-            // Why: it stopped the forge reading sensors during an emergency,
-            // so the status froze at Critical and ResetEmergency could never unlock it.
-            // Now the sensors keep reading, so the forge can tell when it's safe again.
-
-            return "EMERGENCY SHUTDOWN: forge stopped.";
-        }
-
-        // Command: clears an emergency stop once the problem is fixed.
-        public string ResetEmergency()
-        {
-            // Only reset if there actually was an emergency.
-            if (Production_status != "emergency_stopped")
-            {
-                return "Nothing to reset: no emergency stop is active.";
-            }
-
-            // Don't reset while anything is still dangerous.
-            if (Status == DeviceStatus.Critical)
-            {
-                return "Cannot reset: a reading is still critical.";
-            }
-
-            // Safe again: unlock the forge, but leave it stopped.
-            Production_status = "stopped";
-
-            // Removed: Is_monitoring = true;
-            // Why: EmergencyShutdown no longer switches sensors off, so there's nothing to switch back on.
-
-            return "Emergency cleared. Forge is stopped and ready.";
-        }
-
         // Command: sets the forge to a new target temperature (US-02).
         // "target" is the number the worker types in.
         public string AdjustTemperature(int target)
