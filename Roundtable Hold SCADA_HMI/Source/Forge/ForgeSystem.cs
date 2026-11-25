@@ -7,7 +7,7 @@ using Roundtable_Hold_SCADA_HMI.Source.Models;
 
 namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 {
-    internal class ForgeSystem : IDeviceModule
+    internal partial class ForgeSystem : IDeviceModule
     {
         // Unique ID for the forge, used by the dashboard to tell systems apart.
         public string DeviceId { get; } = "FORGE-001";
