@@ -27,6 +27,9 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         // The forge's limit card. All checks read their numbers from here.
         public ForgeConfiguration Config = new ForgeConfiguration();
 
+        // The forge's alarm notepad. Alarms are recorded here.
+        public ForgeAlarms Alarms = new ForgeAlarms();
+
         public int Fuel_level;
         public int Equipment_health;
         public string Production_status = "stopped";
