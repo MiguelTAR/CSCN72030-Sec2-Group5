@@ -135,5 +135,79 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             return "Emergency cleared. Forge is stopped and ready.";
         }
 
+
+        // Command: sets the forge to a new target temperature (US-02).
+        // "target" is the number the worker types in.
+        public string AdjustTemperature(int target)
+        {
+            // No changes allowed during an emergency stop.
+            if (Production_status == "emergency_stopped")
+            {
+                return "Cannot adjust: forge is emergency stopped.";
+            }
+
+            // Reject numbers that make no sense, like below 0.
+            if (target < 0)
+            {
+                return "Invalid temperature: cannot be below 0.";
+            }
+
+            // Reject anything at or above the critical level.
+            if (target >= Config.Temp_critical)
+            {
+                return $"Invalid temperature: must be below {Config.Temp_critical}.";
+            }
+
+            // Safe: apply the new temperature and report back.
+            Target_temperature = target;
+            return $"Temperature set to {target}C.";
+        }
+
+        // Command: lets a worker change the temperature limits on the card.
+        // "warning" and "critical" are the new numbers the worker types in.
+        public string ChangeTemperatureLimits(int warning, int critical)
+        {
+            // The warning number must be lower than the critical number.
+            if (warning >= critical)
+            {
+                return "Invalid limits: warning must be lower than critical.";
+            }
+
+            // Safe: write the new numbers onto the card and report back.
+            Config.Temp_warning = warning;
+            Config.Temp_critical = critical;
+            return $"Temperature limits set: Warning above {warning}C, Critical at {critical}C.";
+        }
+
+        // Command: lets a worker change the fuel limits on the card.
+        public string ChangeFuelLimits(int warning, int critical)
+        {
+            // For fuel, LOW is dangerous, so critical must be lower than warning.
+            if (critical >= warning)
+            {
+                return "Invalid limits: critical must be lower than warning.";
+            }
+
+            // Safe: write the new numbers onto the card and report back.
+            Config.Fuel_warning = warning;
+            Config.Fuel_critical = critical;
+            return $"Fuel limits set: Warning at {warning}%, Critical below {critical}%.";
+        }
+
+        // Command: lets a worker change the equipment health limits on the card.
+        public string ChangeHealthLimits(int warning, int critical)
+        {
+            // For health, LOW is dangerous, so critical must be lower than warning.
+            if (critical >= warning)
+            {
+                return "Invalid limits: critical must be lower than warning.";
+            }
+
+            // Safe: write the new numbers onto the card and report back.
+            Config.Health_warning = warning;
+            Config.Health_critical = critical;
+            return $"Health limits set: Warning at {warning}%, Critical at {critical}%.";
+        }
+
     }
 }
