@@ -67,9 +67,15 @@ public class GideonLibrarySystem
         state = next;
         lastGoodUtc = DateTime.UtcNow;
         var readings = Monitors.Select(m => m.ReadSample(state, lastGoodUtc.Value)).ToArray();
-        var alarms = readings.Where(r => r.Reason != null).Select(r => r.Reason!).ToArray();
+        var alarmDetails = readings.Where(r => r.Reason != null)
+            .Select(r => new LibraryAlarm(r.DeviceId, r.Status, r.Reason!, r.TimestampUtc))
+            .ToArray();
+        var alarms = alarmDetails.Select(a => a.Message).ToArray();
         var overall = readings.Max(r => r.Status);
-        Current = new(lastGoodUtc, false, overall, Array.AsReadOnly(readings), Array.AsReadOnly(alarms));
+        Current = new(lastGoodUtc, false, overall, Array.AsReadOnly(readings), Array.AsReadOnly(alarms))
+        {
+            AlarmDetails = Array.AsReadOnly(alarmDetails)
+        };
         return Current;
     }
 
@@ -77,7 +83,11 @@ public class GideonLibrarySystem
     {
         // Keep the last good readings, but mark them as old data.
         Current = new(lastGoodUtc, true, LibraryStatus.Offline, Current.Readings,
-            new[] { reason });
+            new[] { reason })
+        {
+            AlarmDetails = new[] { new LibraryAlarm("LIB-SOURCE", LibraryStatus.Offline,
+                reason, DateTime.UtcNow) }
+        };
         return Current;
     }
 }
