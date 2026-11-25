@@ -191,8 +191,12 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             // A worker pressed a button, so stop following the CSV.
             Manual_mode = true;
 
-            // Stop reading new data until the forge is reset.
-            Is_monitoring = false;
+            // Keep reading sensors so we can see when it's safe to reset.
+            // Removed: Is_monitoring = false;
+            // Why: it stopped the forge reading sensors during an emergency,
+            // so the status froze at Critical and ResetEmergency could never unlock it.
+            // Now the sensors keep reading, so the forge can tell when it's safe again.
+
             return "EMERGENCY SHUTDOWN: forge stopped.";
         }
 
@@ -213,7 +217,10 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
             // Safe again: unlock the forge, but leave it stopped.
             Production_status = "stopped";
-            Is_monitoring = true;
+
+            // Removed: Is_monitoring = true;
+            // Why: EmergencyShutdown no longer switches sensors off, so there's nothing to switch back on.
+
             return "Emergency cleared. Forge is stopped and ready.";
         }
 
