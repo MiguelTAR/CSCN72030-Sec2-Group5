@@ -316,6 +316,14 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             if (!Manual_mode)
             {
                 Production_status = Row_values[3];
+
+                // If the CSV causes an emergency, lock it in manual mode,
+                // so only a worker pressing Reset can clear it.
+                if (Production_status == "emergency_stopped")
+                {
+                    Manual_mode = true;
+                }
+
             }
 
             CheckStatus();
