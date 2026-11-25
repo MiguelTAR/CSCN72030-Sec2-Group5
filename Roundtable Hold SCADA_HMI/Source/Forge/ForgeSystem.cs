@@ -43,6 +43,9 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         // True while the forge is reading data, false when stopped.
         bool Is_monitoring = false;
 
+        // False = follow the CSV (auto). True = a worker has taken control (manual).
+        bool Manual_mode = false;
+
         // Starts as an empty list; Initialize fills it from the CSV.
         string[] Csv_lines = Array.Empty<string>();
 
@@ -130,6 +133,10 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
             // All checks passed, so switch production on.
             Production_status = "active";
+
+            // A worker pressed a button, so stop following the CSV.
+            Manual_mode = true;
+
             return "Production started.";
         }
 
@@ -144,6 +151,10 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
             // Pause it and report back.
             Production_status = "paused";
+
+            // A worker pressed a button, so stop following the CSV.
+            Manual_mode = true;
+
             return "Production paused.";
         }
 
@@ -164,6 +175,10 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
             // Stop it and report back.
             Production_status = "stopped";
+
+            // A worker pressed a button, so stop following the CSV.
+            Manual_mode = true;
+
             return "Production stopped.";
         }
 
@@ -172,6 +187,9 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         {
             // No checks here: an emergency stop must always work.
             Production_status = "emergency_stopped";
+
+            // A worker pressed a button, so stop following the CSV.
+            Manual_mode = true;
 
             // Stop reading new data until the forge is reset.
             Is_monitoring = false;
@@ -285,7 +303,13 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             Temperature = int.Parse(Row_values[0]);
             Fuel_level = int.Parse(Row_values[1]);
             Equipment_health = int.Parse(Row_values[2]);
-            Production_status = Row_values[3];
+
+            // In auto mode, follow the CSV's production word.
+            // Once a worker presses a button (manual mode), ignore the CSV for production.
+            if (!Manual_mode)
+            {
+                Production_status = Row_values[3];
+            }
 
             CheckStatus();
 
