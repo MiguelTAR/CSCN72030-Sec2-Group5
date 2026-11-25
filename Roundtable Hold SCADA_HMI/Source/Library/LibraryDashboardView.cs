@@ -21,12 +21,19 @@ public class LibraryDashboardView : UserControl
         FullRowSelect = true
     };
 
+    private readonly ListBox alarmsList = new()
+    {
+        Dock = DockStyle.Bottom,
+        Height = 125
+    };
+
     public LibraryDashboardView()
     {
         readingsList.Columns.Add("Monitor", 210);
         readingsList.Columns.Add("Value", 140);
         readingsList.Columns.Add("Condition", 120);
         Controls.Add(readingsList);
+        Controls.Add(alarmsList);
         Controls.Add(statusLabel);
     }
 
@@ -52,5 +59,11 @@ public class LibraryDashboardView : UserControl
             readingsList.Items.Add(row);
         }
         readingsList.EndUpdate();
+
+        alarmsList.Items.Clear();
+        if (snapshot.AlarmDetails.Count == 0)
+            alarmsList.Items.Add("No active Library alarms.");
+        foreach (var alarm in snapshot.AlarmDetails)
+            alarmsList.Items.Add($"{alarm.Severity} - {alarm.DeviceId}: {alarm.Message}");
     }
 }
