@@ -1,4 +1,5 @@
-﻿using System;
+﻿
+using System;
 using System.IO;
 using System.Threading;
 using Roundtable_Hold_SCADA_HMI.Source.Interfaces;
@@ -15,15 +16,29 @@ namespace Roundtable_Hold_SCADA_HMI.Source.GrandHall
             = DeviceStatus.Offline;
 
         private string[] records = Array.Empty<string>();
-        private int index = 0;
+        private int index = 1;
         private System.Threading.Timer? timer;
+        private readonly object sync = new object();
+
+        private int occupancy;
+        private int lighting;
+        private string door = "Closed";
+        private string threat = "Low";
+        private string connection = "Offline";
+        private bool emergency;
+
+        private string? doorOverride;
+        private int? lightingOverride;
+        private string? threatOverride;
+        private bool? emergencyOverride;
+
         private string summary = "Waiting for data";
 
         public void Initialize()
         {
             string path = Path.Combine(
-     AppContext.BaseDirectory,
-     "Source", "GrandHall", "GrandHallData.csv");
+                AppContext.BaseDirectory,
+                "Source", "GrandHall", "GrandHallData.csv");
 
             if (File.Exists(path))
             {
@@ -43,8 +58,7 @@ namespace Roundtable_Hold_SCADA_HMI.Source.GrandHall
 
             if (records.Length > 1)
             {
-                timer = new System.Threading.Timer(
-                    ReadData, null, 0, 3000);
+                timer = new System.Threading.Timer(ReadData, null, 0, 3000);
             }
         }
 
@@ -56,47 +70,51 @@ namespace Roundtable_Hold_SCADA_HMI.Source.GrandHall
 
         private void ReadData(object? state)
         {
-            if (records.Length <= 1)
-                return;
-
-            if (index >= records.Length)
-                index = 1;
-
-            string[] data = records[index].Split(',');
-            index++;
-
-            if (data.Length != 6 ||
-                !int.TryParse(data[0], out int occupancy) ||
-                !int.TryParse(data[3], out int lighting) ||
-                !bool.TryParse(data[4], out bool emergency))
+            lock (sync)
             {
-                Status = DeviceStatus.Offline;
-                summary = "Invalid CSV data";
-                return;
+                if (records.Length <= 1)
+                    return;
+
+                if (index >= records.Length)
+                    index = 1;
+
+                string[] data = records[index].Split(',');
+                index++;
+
+                if (data.Length != 6 ||
+                    !int.TryParse(data[0], out int count) ||
+                    !int.TryParse(data[3], out int light) ||
+                    !bool.TryParse(data[4], out bool alarm))
+                {
+                    connection = "Offline";
+                    Status = DeviceStatus.Offline;
+                    summary = "Invalid CSV data";
+                    return;
+                }
+
+                occupancy = count;
+                door = doorOverride ?? data[1].Trim();
+                threat = threatOverride ?? data[2].Trim();
+                lighting = lightingOverride ?? light;
+                emergency = alarm || (emergencyOverride ?? false);
+                connection = data[5].Trim();
+
+                UpdateStatus();
             }
+        }
 
-            string door = data[1].Trim();
-            string threat = data[2].Trim();
-            string connection = data[5].Trim();
-
+        private void UpdateStatus()
+        {
             if (connection == "Offline")
-            {
                 Status = DeviceStatus.Offline;
-            }
             else if (emergency || threat == "High" ||
                      door == "ForcedOpen")
-            {
                 Status = DeviceStatus.Critical;
-            }
             else if (threat == "Medium" ||
                      occupancy > 20 || lighting < 40)
-            {
                 Status = DeviceStatus.Warning;
-            }
             else
-            {
                 Status = DeviceStatus.Normal;
-            }
 
             summary =
                 $"Occupancy: {occupancy}, " +
@@ -107,16 +125,86 @@ namespace Roundtable_Hold_SCADA_HMI.Source.GrandHall
                 $"Connection: {connection}";
         }
 
+        public string GetAlarm()
+        {
+            lock (sync)
+            {
+                if (Status == DeviceStatus.Critical)
+                    return "CRITICAL: Security or emergency alarm";
+
+                if (Status == DeviceStatus.Warning)
+                    return "WARNING: Abnormal Grand Hall condition";
+
+                if (Status == DeviceStatus.Offline)
+                    return "OFFLINE: Grand Hall unavailable";
+
+                return "No active alarms";
+            }
+        }
+
+        public string ExecuteCommand(string command)
+        {
+            lock (sync)
+            {
+                if (Status == DeviceStatus.Offline)
+                    return "Failure: Grand Hall is offline.";
+
+                switch (command)
+                {
+                    case "Open Door":
+                        doorOverride = door = "Open";
+                        break;
+
+                    case "Close Door":
+                        doorOverride = door = "Closed";
+                        break;
+
+                    case "Lights On":
+                        lightingOverride = lighting = 100;
+                        break;
+
+                    case "Lights Off":
+                        lightingOverride = lighting = 0;
+                        break;
+
+                    case "Activate Alert":
+                        threatOverride = threat = "High";
+                        break;
+
+                    case "Activate Emergency":
+                        emergencyOverride = emergency = true;
+                        break;
+
+                    case "Reset Controls":
+                        doorOverride = null;
+                        lightingOverride = null;
+                        threatOverride = null;
+                        emergencyOverride = null;
+                        ReadData(null);
+                        return "Success: Simulation controls reset.";
+
+                    default:
+                        return "Failure: Unknown command.";
+                }
+
+                UpdateStatus();
+                return "Success: " + command + " executed.";
+            }
+        }
+
         public DeviceTelemetry GetTelemetry()
         {
-            return new DeviceTelemetry
+            lock (sync)
             {
-                DeviceId = DeviceId,
-                DeviceName = DeviceName,
-                Status = Status,
-                Summary = summary,
-                Timestamp = DateTime.Now
-            };
+                return new DeviceTelemetry
+                {
+                    DeviceId = DeviceId,
+                    DeviceName = DeviceName,
+                    Status = Status,
+                    Summary = summary,
+                    Timestamp = DateTime.Now
+                };
+            }
         }
     }
 }

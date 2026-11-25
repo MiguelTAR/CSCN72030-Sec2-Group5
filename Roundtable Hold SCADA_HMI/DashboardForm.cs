@@ -1058,6 +1058,7 @@ namespace Roundtable_Hold_SCADA_HMI
             );
         }
 
+
         private void GrandHallButton_Click(object? sender, EventArgs e)
         {
             SelectNavigationButton((Button)sender!);
@@ -1068,9 +1069,68 @@ namespace Roundtable_Hold_SCADA_HMI
                 "Grand Hall",
                 "Security, access, occupancy and emergency status.",
                 $"Status: {telemetry.Status}\n\n" +
-                telemetry.Summary.Replace(", ", "\n")
+                telemetry.Summary.Replace(", ", "\n") +
+                "\n\nAlarm: " + _grandHall.GetAlarm()
             );
+
+            FlowLayoutPanel controls = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 100,
+                AutoScroll = true,
+                BackColor = System.Drawing.Color.FromArgb(16, 32, 42)
+            };
+
+            string[] commands =
+            {
+        "Open Door",
+        "Close Door",
+        "Lights On",
+        "Lights Off",
+        "Activate Alert",
+        "Activate Emergency",
+        "Reset Controls"
+    };
+
+            foreach (string command in commands)
+            {
+                Button button = new Button
+                {
+                    Text = command,
+                    Width = 160,
+                    Height = 40,
+                    ForeColor = System.Drawing.Color.White,
+                    BackColor = System.Drawing.Color.FromArgb(35, 55, 65)
+                };
+
+                button.Click += (s, args) =>
+                {
+                    string result = _grandHall.ExecuteCommand(command);
+
+                    MessageBox.Show(result, "Grand Hall Command");
+
+                    GrandHallButton_Click(sender, EventArgs.Empty);
+                };
+
+                controls.Controls.Add(button);
+            }
+
+            Controls.Add(controls);
+            controls.BringToFront();
+
+            controls.Tag = "GrandHallControls";
+
+            foreach (Control old in Controls.Cast<Control>().ToArray())
+            {
+                if (old != controls &&
+                    Equals(old.Tag, "GrandHallControls"))
+                {
+                    Controls.Remove(old);
+                    old.Dispose();
+                }
+            }
         }
+
 
         private void EventHistoryButton_Click(
             object? sender,
