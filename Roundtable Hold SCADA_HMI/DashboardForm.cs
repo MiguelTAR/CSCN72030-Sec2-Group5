@@ -74,7 +74,7 @@ namespace Roundtable_Hold_SCADA_HMI
 
         // Remembers the currently selected navigation button.
         private Button? _selectedNavigationButton;
-
+        private readonly Source.GrandHall.GrandHallModule _grandHall = new Source.GrandHall.GrandHallModule();
 
         // =========================================================
         // FORM CONSTRUCTOR
@@ -84,6 +84,9 @@ namespace Roundtable_Hold_SCADA_HMI
         {
             // Loads the generated Windows Forms setup.
             InitializeComponent();
+            _grandHall.Initialize();
+            _grandHall.StartMonitoring();
+            FormClosed += (s, e) => _grandHall.StopMonitoring();
 
             // Configures the main application window.
             ConfigureWindow();
@@ -1055,17 +1058,17 @@ namespace Roundtable_Hold_SCADA_HMI
             );
         }
 
-        private void GrandHallButton_Click(
-            object? sender,
-            EventArgs e)
+        private void GrandHallButton_Click(object? sender, EventArgs e)
         {
             SelectNavigationButton((Button)sender!);
+
+            var telemetry = _grandHall.GetTelemetry();
 
             ShowTemporaryPage(
                 "Grand Hall",
                 "Security, access, occupancy and emergency status.",
-                "The Grand Hall monitoring and control page " +
-                "will be developed here."
+                $"Status: {telemetry.Status}\n\n" +
+                telemetry.Summary.Replace(", ", "\n")
             );
         }
 

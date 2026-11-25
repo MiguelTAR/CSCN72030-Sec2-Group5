@@ -9,4 +9,14 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <None Remove="Source\GrandHall\GrandHallData.csv" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Source\GrandHall\GrandHallData.csv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
 </Project>
