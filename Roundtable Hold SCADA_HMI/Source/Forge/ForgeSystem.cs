@@ -302,6 +302,9 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             if (Temperature >= Config.Temp_critical)
             {
                 Temperature_status = "Critical";
+
+                // Record an alarm so operators know the forge is dangerously hot.
+                Alarms.RaiseAlarm($"CRITICAL: Temperature at {Temperature}C");
             }
 
             else if (Temperature > Config.Temp_warning)
@@ -316,6 +319,9 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             if (Fuel_level < Config.Fuel_critical)
             {
                 Fuel_level_status = "Critical";
+
+                // Record an alarm so operators know fuel is critically low.
+                Alarms.RaiseAlarm($"CRITICAL: Fuel at {Fuel_level}%");
             }
 
             else if (Fuel_level <= Config.Fuel_warning)
@@ -329,6 +335,9 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             if (Equipment_health <= Config.Health_critical)
             {
                 Equipment_health_status = "Critical";
+
+                // Record an alarm so operators know the equipment is failing.
+                Alarms.RaiseAlarm($"CRITICAL: Equipment health at {Equipment_health}%");
             }
 
             else if (Equipment_health <= Config.Health_warning)
