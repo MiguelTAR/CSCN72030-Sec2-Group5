@@ -142,12 +142,22 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
         public void CheckStatus()
         {
+            // Remember each label from the last check, so we only raise an alarm
+            // when a reading BECOMES Critical, not on every row while it stays Critical.
+            string Old_temperature_status = Temperature_status;
+            string Old_fuel_level_status = Fuel_level_status;
+            string Old_equipment_health_status = Equipment_health_status;
+
             if (Temperature >= Config.Temp_critical)
             {
                 Temperature_status = "Critical";
 
-                // Record an alarm so operators know the forge is dangerously hot.
-                Alarms.RaiseAlarm($"CRITICAL: Temperature at {Temperature}C");
+                // Only raise an alarm if temperature has JUST become Critical.
+                // If it was already Critical last time, the alarm was already recorded.
+                if (Old_temperature_status != "Critical")
+                {
+                    Alarms.RaiseAlarm($"CRITICAL: Temperature at {Temperature}C");
+                }
             }
 
             else if (Temperature > Config.Temp_warning)
@@ -163,8 +173,11 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             {
                 Fuel_level_status = "Critical";
 
-                // Record an alarm so operators know fuel is critically low.
-                Alarms.RaiseAlarm($"CRITICAL: Fuel at {Fuel_level}%");
+                // Only raise an alarm if fuel has JUST become Critical.
+                if (Old_fuel_level_status != "Critical")
+                {
+                    Alarms.RaiseAlarm($"CRITICAL: Fuel at {Fuel_level}%");
+                }
             }
 
             else if (Fuel_level <= Config.Fuel_warning)
@@ -179,8 +192,11 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             {
                 Equipment_health_status = "Critical";
 
-                // Record an alarm so operators know the equipment is failing.
-                Alarms.RaiseAlarm($"CRITICAL: Equipment health at {Equipment_health}%");
+                // Only raise an alarm if equipment health has JUST become Critical.
+                if (Old_equipment_health_status != "Critical")
+                {
+                    Alarms.RaiseAlarm($"CRITICAL: Equipment health at {Equipment_health}%");
+                }
             }
 
             else if (Equipment_health <= Config.Health_warning)
