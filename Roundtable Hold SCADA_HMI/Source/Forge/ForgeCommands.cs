@@ -102,6 +102,9 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             // A worker pressed a button, so stop following the CSV.
             Manual_mode = true;
 
+            // Record a critical alarm so there's a log that the big red button was pressed.
+            Alarms.RaiseAlarm("CRITICAL: Emergency shutdown activated");
+
             // Keep reading sensors so we can see when it's safe to reset.
             // Removed: Is_monitoring = false;
             // Why: it stopped the forge reading sensors during an emergency,
