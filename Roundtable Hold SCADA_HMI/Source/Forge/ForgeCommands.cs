@@ -176,6 +176,12 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
                 return "Invalid limits: warning must be lower than critical.";
             }
 
+            // Temperature must stay in a realistic forge range: 0 to 1500C.
+            if (warning < 0 || critical > 1500)
+            {
+                return "Invalid limits: temperature limits must be between 0 and 1500C.";
+            }
+
             // Safe: write the new numbers onto the card and report back.
             Config.Temp_warning = warning;
             Config.Temp_critical = critical;
@@ -199,6 +205,12 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
                 return "Invalid limits: critical must be lower than warning.";
             }
 
+            // Fuel is a percentage, so both limits must be between 0 and 100.
+            if (critical < 0 || warning > 100)
+            {
+                return "Invalid limits: fuel limits must be between 0 and 100%.";
+            }
+
             // Safe: write the new numbers onto the card and report back.
             Config.Fuel_warning = warning;
             Config.Fuel_critical = critical;
@@ -220,6 +232,12 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             if (critical >= warning)
             {
                 return "Invalid limits: critical must be lower than warning.";
+            }
+
+            // Health is a percentage, so both limits must be between 0 and 100.
+            if (critical < 0 || warning > 100)
+            {
+                return "Invalid limits: health limits must be between 0 and 100%.";
             }
 
             // Safe: write the new numbers onto the card and report back.
