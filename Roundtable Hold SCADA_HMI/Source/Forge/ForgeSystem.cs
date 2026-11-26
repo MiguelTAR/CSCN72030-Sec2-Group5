@@ -111,9 +111,26 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
             string Row_text = Csv_lines[Current_row];
             string[] Row_values = Row_text.Split(',');
-            Temperature = int.Parse(Row_values[0]);
-            Fuel_level = int.Parse(Row_values[1]);
-            Equipment_health = int.Parse(Row_values[2]);
+            // Turn the text into numbers safely. If the row is too short,
+            // or any piece isn't a real number, skip this row instead of crashing.
+            if (Row_values.Length < 4
+                || !int.TryParse(Row_values[0], out int New_temperature)
+                || !int.TryParse(Row_values[1], out int New_fuel_level)
+                || !int.TryParse(Row_values[2], out int New_equipment_health))
+            {
+                // Move the bookmark past the bad row, then stop here.
+                Current_row++;
+                if (Current_row == Csv_lines.Length)
+                {
+                    Current_row = 1;
+                }
+                return;
+            }
+
+            // The row is good, so save the numbers.
+            Temperature = New_temperature;
+            Fuel_level = New_fuel_level;
+            Equipment_health = New_equipment_health;
 
             // In auto mode, follow the CSV's production word.
             // Once a worker presses a button (manual mode), ignore the CSV for production.
