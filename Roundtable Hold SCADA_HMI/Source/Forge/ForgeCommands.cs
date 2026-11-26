@@ -179,6 +179,14 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             // Safe: write the new numbers onto the card and report back.
             Config.Temp_warning = warning;
             Config.Temp_critical = critical;
+
+            // Re-check the readings with the new limits, so the status updates straight away.
+            // Skip it while Offline: no data has been read yet, so the readings are just zeros.
+            if (Status != DeviceStatus.Offline)
+            {
+                CheckStatus();
+            }
+
             return $"Temperature limits set: Warning above {warning}C, Critical at {critical}C.";
         }
 
@@ -194,6 +202,14 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             // Safe: write the new numbers onto the card and report back.
             Config.Fuel_warning = warning;
             Config.Fuel_critical = critical;
+
+            // Re-check the readings with the new limits, so the status updates straight away.
+            // Skip it while Offline: no data has been read yet, so the readings are just zeros.
+            if (Status != DeviceStatus.Offline)
+            {
+                CheckStatus();
+            }
+
             return $"Fuel limits set: Warning at {warning}%, Critical below {critical}%.";
         }
 
@@ -209,6 +225,14 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             // Safe: write the new numbers onto the card and report back.
             Config.Health_warning = warning;
             Config.Health_critical = critical;
+
+            // Re-check the readings with the new limits, so the status updates straight away.
+            // Skip it while Offline: no data has been read yet, so the readings are just zeros.
+            if (Status != DeviceStatus.Offline)
+            {
+                CheckStatus();
+            }
+
             return $"Health limits set: Warning at {warning}%, Critical at {critical}%.";
         }
 
