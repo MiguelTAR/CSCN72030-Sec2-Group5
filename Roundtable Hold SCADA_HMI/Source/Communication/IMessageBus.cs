@@ -1,10 +1,11 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
-
-namespace Roundtable_Hold_SCADA_HMI.Source.Communication
+﻿namespace Roundtable_Hold_SCADA_HMI.Source.Communication
 {
-    internal class IMessageBus
+    public interface IMessageBus
     {
+        void Publish<TMessage>(TMessage message);
+
+        IDisposable Subscribe<TMessage>(
+            Action<TMessage> handler
+        );
     }
 }
