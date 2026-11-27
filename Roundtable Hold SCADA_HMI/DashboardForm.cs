@@ -112,6 +112,14 @@ namespace Roundtable_Hold_SCADA_HMI
         private readonly Dictionary<string, RoomPageControls> _roomPages =
             new(StringComparer.Ordinal);
 
+        private readonly Dictionary<string, RoomMapNodeControls> _roomMapNodes =
+            new(StringComparer.Ordinal);
+
+        private readonly Dictionary<string, Button> _roomNavigationButtons =
+            new(StringComparer.Ordinal);
+
+        private Label? _mapHubStatusLabel;
+
         private string? _activeRoomPageId;
 
         // =========================================================
@@ -359,6 +367,11 @@ namespace Roundtable_Hold_SCADA_HMI
                     SettingsButton_Click
                 );
 
+            _roomNavigationButtons[ForgeDeviceId] = forgeButton;
+            _roomNavigationButtons[ChamberDeviceId] = chamberButton;
+            _roomNavigationButtons[LibraryDeviceId] = libraryButton;
+            _roomNavigationButtons[GrandHallDeviceId] = grandHallButton;
+
             navigationPanel.Controls.Add(overviewButton);
             navigationPanel.Controls.Add(forgeButton);
             navigationPanel.Controls.Add(chamberButton);
@@ -576,20 +589,21 @@ namespace Roundtable_Hold_SCADA_HMI
             Panel outerPanel = CreateDashboardSection();
 
             Label sectionTitle = CreateSectionTitle(
-                "Roundtable Hold Overview"
+                "Roundtable Hold Operations Map"
             );
 
             Label sectionDescription = new Label
             {
                 AutoSize = true,
-                Text = "All connected rooms return information to this central hub.",
+                Text = "Live system topology  ·  Select a room to open its detail page.",
                 ForeColor = _secondaryTextColor,
                 Font = new Font("Segoe UI", 9.5F),
                 Location = new Point(18, 45)
             };
 
-            // This is a placeholder for the future visual map.
-            Panel mapPlaceholder = new Panel
+            _roomMapNodes.Clear();
+
+            Panel mapCanvas = new Panel
             {
                 BackColor = Color.FromArgb(10, 25, 33),
                 BorderStyle = BorderStyle.FixedSingle,
@@ -601,72 +615,347 @@ namespace Roundtable_Hold_SCADA_HMI
                     AnchorStyles.Right
             };
 
-            Label mapTitle = new Label
+            RoomMapNodeControls forgeNode = CreateRoomMapNode(
+                "Forge System",
+                ForgeDeviceId,
+                () => OpenRoomPage(ForgeDeviceId));
+            RoomMapNodeControls libraryNode = CreateRoomMapNode(
+                "Gideon's Library",
+                LibraryDeviceId,
+                () => OpenRoomPage(LibraryDeviceId));
+            RoomMapNodeControls chamberNode = CreateRoomMapNode(
+                "Fia's Chamber",
+                ChamberDeviceId,
+                () => OpenRoomPage(ChamberDeviceId));
+            RoomMapNodeControls grandHallNode = CreateRoomMapNode(
+                "Grand Hall",
+                GrandHallDeviceId,
+                () => OpenRoomPage(GrandHallDeviceId));
+
+            Panel operationsHub = new()
             {
-                AutoSize = true,
+                BackColor = Color.FromArgb(19, 39, 48),
+                BorderStyle = BorderStyle.FixedSingle
+            };
+
+            Label hubTitle = new()
+            {
+                AutoSize = false,
                 Text = "ROUNDTABLE HOLD",
                 ForeColor = _goldColor,
-                Font = new Font(
-                    "Georgia",
-                    19F,
-                    FontStyle.Bold
-                ),
-                TextAlign = ContentAlignment.MiddleCenter
+                Font = new Font("Georgia", 13F, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Location = new Point(8, 15),
+                Height = 27,
+                Dock = DockStyle.Top
             };
 
-            Label mapDescription = new Label
+            Label hubSubtitle = new()
             {
-                AutoSize = true,
-                Text =
-                    "Central Operations Hub\n\n" +
-                    "Forge  •  Fia's Chamber\n" +
-                    "Gideon's Library  •  Grand Hall",
+                AutoSize = false,
+                Text = "OPERATIONS CENTRE",
                 ForeColor = _secondaryTextColor,
-                Font = new Font("Segoe UI", 12F),
-                TextAlign = ContentAlignment.MiddleCenter
+                Font = new Font("Segoe UI", 8F, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Height = 22,
+                Dock = DockStyle.Top
             };
 
-            mapPlaceholder.Controls.Add(mapTitle);
-            mapPlaceholder.Controls.Add(mapDescription);
+            _mapHubStatusLabel = new Label
+            {
+                AutoSize = false,
+                Text = "●  CONNECTING",
+                ForeColor = Color.SlateGray,
+                Font = new Font("Segoe UI", 8F, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Height = 22,
+                Dock = DockStyle.Top
+            };
 
-            // Resize and centre the placeholder text.
+            operationsHub.Controls.Add(_mapHubStatusLabel);
+            operationsHub.Controls.Add(hubSubtitle);
+            operationsHub.Controls.Add(hubTitle);
+
+            mapCanvas.Controls.Add(forgeNode.Node);
+            mapCanvas.Controls.Add(libraryNode.Node);
+            mapCanvas.Controls.Add(chamberNode.Node);
+            mapCanvas.Controls.Add(grandHallNode.Node);
+            mapCanvas.Controls.Add(operationsHub);
+
+            Point[] connectorStarts = new Point[4];
+            Point[] connectorEnds = new Point[4];
+            mapCanvas.Paint += (_, e) =>
+            {
+                e.Graphics.SmoothingMode =
+                    System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using Pen connector = new(
+                    Color.FromArgb(115, _goldColor),
+                    1.5F)
+                {
+                    DashStyle = System.Drawing.Drawing2D.DashStyle.Dash
+                };
+
+                for (int index = 0; index < connectorStarts.Length; index++)
+                {
+                    e.Graphics.DrawLine(
+                        connector,
+                        connectorStarts[index],
+                        connectorEnds[index]);
+                    using SolidBrush endpoint = new(Color.FromArgb(180, _goldColor));
+                    e.Graphics.FillEllipse(
+                        endpoint,
+                        connectorStarts[index].X - 3,
+                        connectorStarts[index].Y - 3,
+                        6,
+                        6);
+                }
+            };
+
             void PositionMapContent()
             {
-                mapPlaceholder.Width =
-                    outerPanel.ClientSize.Width - 36;
+                mapCanvas.Width = outerPanel.ClientSize.Width - 36;
+                mapCanvas.Height = outerPanel.ClientSize.Height - 96;
 
-                mapPlaceholder.Height =
-                    outerPanel.ClientSize.Height - 96;
+                int canvasWidth = mapCanvas.ClientSize.Width;
+                int canvasHeight = mapCanvas.ClientSize.Height;
+                if (canvasWidth <= 0 || canvasHeight <= 0)
+                {
+                    return;
+                }
 
-                mapTitle.Left =
-                    (mapPlaceholder.ClientSize.Width -
-                     mapTitle.Width) / 2;
+                const int horizontalMargin = 18;
+                const int horizontalGap = 18;
+                const int nodeHeight = 82;
+                const int hubHeight = 96;
+                int nodeWidth = Math.Min(
+                    218,
+                    Math.Max(120, (canvasWidth - 240) / 2));
+                int hubWidth = Math.Min(
+                    240,
+                    Math.Max(
+                        136,
+                        canvasWidth - 2 * (horizontalMargin + nodeWidth + horizontalGap)));
+                int centerX = canvasWidth / 2;
+                int centerY = canvasHeight / 2;
+                int hubLeft = centerX - hubWidth / 2;
+                int hubTop = centerY - hubHeight / 2;
+                int topNodeY = 18;
+                int bottomNodeY = canvasHeight - nodeHeight - 18;
+                int sideNodeY = centerY - nodeHeight / 2;
+                int leftNodeX = horizontalMargin;
+                int rightNodeX = canvasWidth - horizontalMargin - nodeWidth;
 
-                mapTitle.Top =
-                    (mapPlaceholder.ClientSize.Height -
-                     mapTitle.Height -
-                     mapDescription.Height - 25) / 2;
+                forgeNode.Node.Bounds = new Rectangle(
+                    centerX - nodeWidth / 2,
+                    topNodeY,
+                    nodeWidth,
+                    nodeHeight);
+                libraryNode.Node.Bounds = new Rectangle(
+                    leftNodeX,
+                    sideNodeY,
+                    nodeWidth,
+                    nodeHeight);
+                chamberNode.Node.Bounds = new Rectangle(
+                    rightNodeX,
+                    sideNodeY,
+                    nodeWidth,
+                    nodeHeight);
+                grandHallNode.Node.Bounds = new Rectangle(
+                    centerX - nodeWidth / 2,
+                    bottomNodeY,
+                    nodeWidth,
+                    nodeHeight);
+                operationsHub.Bounds = new Rectangle(
+                    hubLeft,
+                    hubTop,
+                    hubWidth,
+                    hubHeight);
 
-                mapDescription.Left =
-                    (mapPlaceholder.ClientSize.Width -
-                     mapDescription.Width) / 2;
-
-                mapDescription.Top =
-                    mapTitle.Bottom + 20;
+                connectorStarts[0] = new Point(centerX, topNodeY + nodeHeight);
+                connectorEnds[0] = new Point(centerX, hubTop);
+                connectorStarts[1] = new Point(leftNodeX + nodeWidth, centerY);
+                connectorEnds[1] = new Point(hubLeft, centerY);
+                connectorStarts[2] = new Point(rightNodeX, centerY);
+                connectorEnds[2] = new Point(hubLeft + hubWidth, centerY);
+                connectorStarts[3] = new Point(centerX, bottomNodeY);
+                connectorEnds[3] = new Point(centerX, hubTop + hubHeight);
+                mapCanvas.Invalidate();
             }
 
-            outerPanel.Resize += (_, _) =>
-            {
-                PositionMapContent();
-            };
-
+            outerPanel.Resize += (_, _) => PositionMapContent();
             outerPanel.Controls.Add(sectionTitle);
             outerPanel.Controls.Add(sectionDescription);
-            outerPanel.Controls.Add(mapPlaceholder);
+            outerPanel.Controls.Add(mapCanvas);
 
             PositionMapContent();
+            foreach (RoomMapNodeControls node in _roomMapNodes.Values)
+            {
+                if (_latestTelemetry.TryGetValue(node.DeviceId, out DeviceTelemetry? telemetry))
+                {
+                    UpdateRoomMapNode(telemetry);
+                }
+            }
+
+            UpdateMapHubStatus();
 
             return outerPanel;
+        }
+
+        private RoomMapNodeControls CreateRoomMapNode(
+            string roomName,
+            string deviceId,
+            Action openRoomPage)
+        {
+            Panel node = new()
+            {
+                BackColor = Color.FromArgb(18, 39, 49),
+                Cursor = Cursors.Hand,
+                TabStop = true,
+                AccessibleRole = AccessibleRole.PushButton,
+                AccessibleName = roomName,
+                AccessibleDescription = $"Open the {roomName} detail page."
+            };
+            Label nameLabel = new()
+            {
+                AutoSize = false,
+                Text = roomName,
+                ForeColor = _primaryTextColor,
+                Font = new Font("Segoe UI", 10F, FontStyle.Bold),
+                Location = new Point(17, 11),
+                Height = 22,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            Label deviceLabel = new()
+            {
+                AutoSize = false,
+                Text = deviceId,
+                ForeColor = _secondaryTextColor,
+                Font = new Font("Segoe UI", 7.5F, FontStyle.Bold),
+                Location = new Point(18, 34),
+                Height = 17,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            Panel statusIndicator = new()
+            {
+                BackColor = GetStatusColor(DeviceStatus.Offline),
+                Location = new Point(18, 59),
+                Size = new Size(11, 11)
+            };
+            statusIndicator.Paint += (_, e) =>
+            {
+                e.Graphics.SmoothingMode =
+                    System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using SolidBrush indicatorBrush = new(statusIndicator.BackColor);
+                e.Graphics.FillEllipse(
+                    indicatorBrush,
+                    1,
+                    1,
+                    statusIndicator.Width - 2,
+                    statusIndicator.Height - 2);
+            };
+            Label statusLabel = new()
+            {
+                AutoSize = false,
+                Text = "OFFLINE",
+                ForeColor = GetStatusColor(DeviceStatus.Offline),
+                Font = new Font("Segoe UI", 8F, FontStyle.Bold),
+                Location = new Point(36, 55),
+                Height = 20,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+
+            node.Controls.Add(nameLabel);
+            node.Controls.Add(deviceLabel);
+            node.Controls.Add(statusIndicator);
+            node.Controls.Add(statusLabel);
+
+            void ActivateNode()
+            {
+                openRoomPage();
+            }
+
+            void SetHovered(bool isHovered)
+            {
+                node.BackColor = isHovered
+                    ? Color.FromArgb(27, 51, 61)
+                    : Color.FromArgb(18, 39, 49);
+            }
+
+            node.Click += (_, _) => ActivateNode();
+            node.KeyDown += (_, e) =>
+            {
+                if (e.KeyCode is Keys.Enter or Keys.Space)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    ActivateNode();
+                }
+            };
+            node.Paint += (_, e) =>
+            {
+                DeviceStatus status = node.Tag is DeviceStatus currentStatus
+                    ? currentStatus
+                    : DeviceStatus.Offline;
+                ControlPaint.DrawBorder(
+                    e.Graphics,
+                    node.ClientRectangle,
+                    GetStatusColor(status),
+                    ButtonBorderStyle.Solid);
+            };
+
+            foreach (Control child in node.Controls)
+            {
+                child.Cursor = Cursors.Hand;
+                child.Click += (_, _) => ActivateNode();
+                child.MouseEnter += (_, _) => SetHovered(true);
+                child.MouseLeave += (_, _) => SetHovered(false);
+            }
+
+            node.MouseEnter += (_, _) => SetHovered(true);
+            node.MouseLeave += (_, _) => SetHovered(false);
+
+            var controls = new RoomMapNodeControls(
+                deviceId,
+                node,
+                statusLabel,
+                statusIndicator);
+            _roomMapNodes[deviceId] = controls;
+            return controls;
+        }
+
+        private void UpdateRoomMapNode(DeviceTelemetry telemetry)
+        {
+            if (!_roomMapNodes.TryGetValue(
+                    telemetry.DeviceId,
+                    out RoomMapNodeControls? node))
+            {
+                return;
+            }
+
+            Color statusColor = GetStatusColor(telemetry.Status);
+            node.Node.Tag = telemetry.Status;
+            node.Node.AccessibleDescription =
+                $"{node.Node.AccessibleName}, current status: {telemetry.Status}. Activate to open its detail page.";
+            node.StatusLabel.Text = telemetry.Status.ToString().ToUpperInvariant();
+            node.StatusLabel.ForeColor = statusColor;
+            node.StatusIndicator.BackColor = statusColor;
+            node.Node.Invalidate();
+            node.StatusIndicator.Invalidate();
+            UpdateMapHubStatus();
+        }
+
+        private void UpdateMapHubStatus()
+        {
+            if (_mapHubStatusLabel is null)
+            {
+                return;
+            }
+
+            string statusText = _overallStatusLabel.Text
+                .Replace("●", string.Empty, StringComparison.Ordinal)
+                .Trim();
+            _mapHubStatusLabel.Text = $"●  {statusText}";
+            _mapHubStatusLabel.ForeColor = _overallStatusLabel.ForeColor;
         }
 
         // =========================================================
@@ -700,6 +989,7 @@ namespace Roundtable_Hold_SCADA_HMI
 
             _latestTelemetry[message.Telemetry.DeviceId] = message.Telemetry;
             UpdateOverallSystemStatus();
+            UpdateRoomMapNode(message.Telemetry);
             UpdateRoomCard(message.Telemetry);
             if (_activeRoomPageId == message.Telemetry.DeviceId &&
                 _roomPages.TryGetValue(message.Telemetry.DeviceId, out RoomPageControls? page))
@@ -746,6 +1036,7 @@ namespace Roundtable_Hold_SCADA_HMI
 
             _overallStatusLabel.Text = $"●  {status}";
             _overallStatusLabel.ForeColor = color;
+            UpdateMapHubStatus();
         }
 
         private void UpdateRoomCard(DeviceTelemetry telemetry)
@@ -1049,10 +1340,10 @@ namespace Roundtable_Hold_SCADA_HMI
         private static Color GetStatusColor(DeviceStatus status) =>
             status switch
             {
-                DeviceStatus.Normal => Color.MediumSeaGreen,
-                DeviceStatus.Warning => Color.Goldenrod,
-                DeviceStatus.Critical => Color.IndianRed,
-                _ => Color.SlateGray
+                DeviceStatus.Normal => Color.LimeGreen,
+                DeviceStatus.Warning => Color.Yellow,
+                DeviceStatus.Critical => Color.Red,
+                _ => Color.Gray
             };
 
         private void ShowPhaseFourPlaceholder(
@@ -1527,56 +1818,78 @@ namespace Roundtable_Hold_SCADA_HMI
             object? sender,
             EventArgs e)
         {
-            SelectNavigationButton((Button)sender!);
-
-            ShowRoomPage(
-                "Forge System",
-                ForgeDeviceId,
-                "Weapon production, temperature and fuel.",
-                "No Forge telemetry has arrived from the shared message bus yet."
-            );
+            OpenRoomPage(ForgeDeviceId);
         }
 
         private void ChamberButton_Click(
             object? sender,
             EventArgs e)
         {
-            SelectNavigationButton((Button)sender!);
-
-            ShowRoomPage(
-                "Fia's Chamber",
-                ChamberDeviceId,
-                "Recovery, occupancy and environmental conditions.",
-                "Waiting for live Chamber telemetry from the shared message bus."
-            );
+            OpenRoomPage(ChamberDeviceId);
         }
 
         private void LibraryButton_Click(
             object? sender,
             EventArgs e)
         {
-            SelectNavigationButton((Button)sender!);
-
-            ShowRoomPage(
-                "Gideon's Library",
-                LibraryDeviceId,
-                "Archive capacity, integrity and research activity.",
-                "No Library telemetry has arrived from the shared message bus yet."
-            );
+            OpenRoomPage(LibraryDeviceId);
         }
 
         private void GrandHallButton_Click(
             object? sender,
             EventArgs e)
         {
-            SelectNavigationButton((Button)sender!);
+            OpenRoomPage(GrandHallDeviceId);
+        }
 
-            ShowRoomPage(
-                "Grand Hall",
-                GrandHallDeviceId,
-                "Security, access, occupancy and emergency status.",
-                "No Grand Hall telemetry has arrived from the shared message bus yet."
-            );
+        private void OpenRoomPage(string deviceId)
+        {
+            if (!_roomNavigationButtons.TryGetValue(deviceId, out Button? navigationButton))
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(deviceId),
+                    deviceId,
+                    "No room navigation button is registered for this device.");
+            }
+
+            SelectNavigationButton(navigationButton);
+
+            switch (deviceId)
+            {
+                case ForgeDeviceId:
+                    ShowRoomPage(
+                        "Forge System",
+                        ForgeDeviceId,
+                        "Weapon production, temperature and fuel.",
+                        "No Forge telemetry has arrived from the shared message bus yet.");
+                    break;
+                case ChamberDeviceId:
+                    ShowRoomPage(
+                        "Fia's Chamber",
+                        ChamberDeviceId,
+                        "Recovery, occupancy and environmental conditions.",
+                        "Waiting for live Chamber telemetry from the shared message bus.");
+                    break;
+                case LibraryDeviceId:
+                    ShowRoomPage(
+                        "Gideon's Library",
+                        LibraryDeviceId,
+                        "Archive capacity, integrity and research activity.",
+                        "No Library telemetry has arrived from the shared message bus yet.");
+                    break;
+                case GrandHallDeviceId:
+                    ShowRoomPage(
+                        "Grand Hall",
+                        GrandHallDeviceId,
+                        "Security, access, occupancy and emergency status.",
+                        "No Grand Hall telemetry has arrived from the shared message bus yet.");
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(
+                        nameof(deviceId),
+                        deviceId,
+                        "The registered room has no detail page.");
+            }
         }
 
         private void EventHistoryButton_Click(
@@ -1634,6 +1947,12 @@ namespace Roundtable_Hold_SCADA_HMI
             Label TimestampLabel,
             FlowLayoutPanel MetricsPanel,
             Label EmptyState);
+
+        private sealed record RoomMapNodeControls(
+            string DeviceId,
+            Panel Node,
+            Label StatusLabel,
+            Panel StatusIndicator);
     }
 }
 
