@@ -13,6 +13,7 @@
     <None Remove="Source\GrandHall\GrandHallData.csv" />
     <None Remove="Data\LibraryData.csv" />
     <None Remove="Source\Forge\ForgeData.csv" />
+    <None Remove="Source\Chamber\ChamberData.csv" />
   </ItemGroup>
 
   <ItemGroup>
@@ -23,6 +24,9 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="Source\Forge\ForgeData.csv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Source\Chamber\ChamberData.csv">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

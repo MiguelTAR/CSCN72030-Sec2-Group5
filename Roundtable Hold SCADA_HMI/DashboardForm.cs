@@ -1498,7 +1498,7 @@ namespace Roundtable_Hold_SCADA_HMI
                 "Fia's Chamber",
                 ChamberDeviceId,
                 "Recovery, occupancy and environmental conditions.",
-                "Waiting for CHAMBER-001. No Chamber telemetry publisher is currently registered."
+                "Waiting for live Chamber telemetry from the shared message bus."
             );
         }
 

@@ -1,0 +1,10 @@
+occupancy,temperature,recovery_progress,life_support,connection
+0,22.0,12,Stable,Online
+1,22.4,18,Stable,Online
+1,24.8,24,Stable,Online
+1,27.5,31,Degraded,Online
+1,29.0,38,Degraded,Online
+1,24.0,45,Stable,Online
+0,22.5,53,Stable,Online
+1,31.0,61,Failed,Online
+1,23.0,68,Stable,Online
