@@ -14,6 +14,9 @@ namespace Roundtable_Hold_SCADA_HMI
         private const string ChamberDeviceId = "CHAMBER-001";
         private const string LibraryDeviceId = "LIBRARY-001";
         private const string GrandHallDeviceId = "HALL-001";
+        private const int MaximumTrendSampleCount = 60;
+        private const int TrendChartWidth = 390;
+        private const int TrendChartHeight = 220;
         private static readonly string[] RoomDeviceIds =
         [
             ForgeDeviceId,
@@ -107,6 +110,9 @@ namespace Roundtable_Hold_SCADA_HMI
             new(StringComparer.Ordinal);
 
         private readonly Dictionary<string, DeviceTelemetry> _latestTelemetry =
+            new(StringComparer.Ordinal);
+
+        private readonly Dictionary<string, Dictionary<string, List<TelemetryTrendSample>>> _telemetryHistory =
             new(StringComparer.Ordinal);
 
         private readonly Dictionary<string, RoomPageControls> _roomPages =
@@ -533,7 +539,7 @@ namespace Roundtable_Hold_SCADA_HMI
             );
 
             // Remove the previous page content.
-            _pageBodyPanel.Controls.Clear();
+            ClearPageBody();
 
             // The main overview uses two rows:
             // Row 1 = map and room cards
@@ -988,6 +994,7 @@ namespace Roundtable_Hold_SCADA_HMI
             }
 
             _latestTelemetry[message.Telemetry.DeviceId] = message.Telemetry;
+            RecordTelemetrySamples(message.Telemetry);
             UpdateOverallSystemStatus();
             UpdateRoomMapNode(message.Telemetry);
             UpdateRoomCard(message.Telemetry);
@@ -1057,6 +1064,17 @@ namespace Roundtable_Hold_SCADA_HMI
             };
         }
 
+        private void ClearPageBody()
+        {
+            _roomPages.Clear();
+            while (_pageBodyPanel.Controls.Count > 0)
+            {
+                Control oldPage = _pageBodyPanel.Controls[0];
+                _pageBodyPanel.Controls.RemoveAt(0);
+                oldPage.Dispose();
+            }
+        }
+
         private void ShowRoomPage(
             string title,
             string deviceId,
@@ -1064,9 +1082,8 @@ namespace Roundtable_Hold_SCADA_HMI
             string waitingMessage)
         {
             _activeRoomPageId = deviceId;
-            _roomPages.Clear();
             ChangePageHeading(title, description);
-            _pageBodyPanel.Controls.Clear();
+            ClearPageBody();
 
             TableLayoutPanel layout = new()
             {
@@ -1129,26 +1146,58 @@ namespace Roundtable_Hold_SCADA_HMI
             {
                 Dock = DockStyle.Fill,
                 BackColor = Color.Transparent,
-                Padding = new Padding(0, 14, 0, 0)
+                Padding = new Padding(0, 14, 0, 0),
+                AutoScroll = true
             };
-            FlowLayoutPanel metricsPanel = new()
+            Label trendsTitle = new()
             {
-                Dock = DockStyle.Fill,
-                AutoScroll = true,
+                AutoSize = false,
+                Text = "LIVE TRENDS",
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                ForeColor = _goldColor,
+                Height = 22
+            };
+            FlowLayoutPanel trendsPanel = new()
+            {
+                AutoScroll = false,
                 WrapContents = true,
                 FlowDirection = FlowDirection.LeftToRight,
                 BackColor = Color.Transparent,
-                Padding = new Padding(2)
+                Padding = new Padding(2),
+                Margin = Padding.Empty
             };
+            Label readingsTitle = new()
+            {
+                AutoSize = false,
+                Text = "CURRENT READINGS",
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                ForeColor = _goldColor,
+                Height = 22
+            };
+            FlowLayoutPanel metricsPanel = new()
+            {
+                AutoScroll = false,
+                WrapContents = true,
+                FlowDirection = FlowDirection.LeftToRight,
+                BackColor = Color.Transparent,
+                Padding = new Padding(2),
+                Margin = Padding.Empty
+            };
+            trendsTitle.Visible = false;
+            trendsPanel.Visible = false;
+            readingsTitle.Visible = false;
+            metricsPanel.Visible = false;
             Label emptyState = new()
             {
-                Dock = DockStyle.Fill,
                 Text = waitingMessage,
                 TextAlign = ContentAlignment.MiddleCenter,
                 Font = new Font("Segoe UI", 13F),
                 ForeColor = _secondaryTextColor,
                 BackColor = Color.FromArgb(12, 27, 36)
             };
+            content.Controls.Add(trendsTitle);
+            content.Controls.Add(trendsPanel);
+            content.Controls.Add(readingsTitle);
             content.Controls.Add(metricsPanel);
             content.Controls.Add(emptyState);
 
@@ -1157,12 +1206,19 @@ namespace Roundtable_Hold_SCADA_HMI
             _pageBodyPanel.Controls.Add(layout);
 
             RoomPageControls page = new(
+                content,
                 statusLabel,
                 statusAccent,
                 timestampLabel,
+                trendsTitle,
+                trendsPanel,
+                readingsTitle,
                 metricsPanel,
-                emptyState);
+                emptyState,
+                new Dictionary<string, TelemetryTrendChart>(StringComparer.OrdinalIgnoreCase));
             _roomPages[deviceId] = page;
+            content.Resize += (_, _) => LayoutRoomPage(page);
+            LayoutRoomPage(page);
 
             if (_latestTelemetry.TryGetValue(deviceId, out DeviceTelemetry? telemetry))
             {
@@ -1180,8 +1236,15 @@ namespace Roundtable_Hold_SCADA_HMI
                 $"LAST UPDATE  /  {telemetry.Timestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture)}";
 
             IReadOnlyList<TelemetryMetric> metrics = GetDisplayMetrics(telemetry);
+            UpdateTrendCharts(page, metrics, telemetry.DeviceId);
             page.MetricsPanel.SuspendLayout();
-            page.MetricsPanel.Controls.Clear();
+            while (page.MetricsPanel.Controls.Count > 0)
+            {
+                Control oldMetricCard = page.MetricsPanel.Controls[0];
+                page.MetricsPanel.Controls.RemoveAt(0);
+                oldMetricCard.Dispose();
+            }
+
             foreach (TelemetryMetric metric in metrics)
             {
                 page.MetricsPanel.Controls.Add(CreateTelemetryMetricCard(metric));
@@ -1190,10 +1253,155 @@ namespace Roundtable_Hold_SCADA_HMI
 
             bool hasMetrics = metrics.Count > 0;
             page.MetricsPanel.Visible = hasMetrics;
+            page.ReadingsTitle.Visible = hasMetrics;
             page.EmptyState.Visible = !hasMetrics;
             page.EmptyState.Text = string.IsNullOrWhiteSpace(telemetry.Summary)
                 ? "Live connection established; waiting for metric details."
                 : telemetry.Summary;
+            LayoutRoomPage(page);
+        }
+
+        private void RecordTelemetrySamples(DeviceTelemetry telemetry)
+        {
+            if (!_telemetryHistory.TryGetValue(
+                    telemetry.DeviceId,
+                    out Dictionary<string, List<TelemetryTrendSample>>? metricHistory))
+            {
+                metricHistory = new Dictionary<string, List<TelemetryTrendSample>>(
+                    StringComparer.OrdinalIgnoreCase);
+                _telemetryHistory[telemetry.DeviceId] = metricHistory;
+            }
+
+            foreach (TelemetryMetric metric in GetDisplayMetrics(telemetry))
+            {
+                if (!TryParseMetricValue(metric.Value, out decimal value))
+                {
+                    continue;
+                }
+
+                if (!metricHistory.TryGetValue(metric.Name, out List<TelemetryTrendSample>? samples))
+                {
+                    samples = new List<TelemetryTrendSample>(MaximumTrendSampleCount);
+                    metricHistory[metric.Name] = samples;
+                }
+
+                samples.Add(new TelemetryTrendSample(telemetry.Timestamp, value));
+                if (samples.Count > MaximumTrendSampleCount)
+                {
+                    samples.RemoveAt(0);
+                }
+            }
+        }
+
+        private void UpdateTrendCharts(
+            RoomPageControls page,
+            IReadOnlyList<TelemetryMetric> metrics,
+            string deviceId)
+        {
+            HashSet<string> activeChartNames = new(StringComparer.OrdinalIgnoreCase);
+            _telemetryHistory.TryGetValue(
+                deviceId,
+                out Dictionary<string, List<TelemetryTrendSample>>? metricHistory);
+
+            foreach (TelemetryMetric metric in metrics)
+            {
+                if (!TryParseMetricValue(metric.Value, out _) ||
+                    metricHistory is null ||
+                    !metricHistory.TryGetValue(metric.Name, out List<TelemetryTrendSample>? samples))
+                {
+                    continue;
+                }
+
+                activeChartNames.Add(metric.Name);
+                if (!page.TrendCharts.TryGetValue(
+                        metric.Name,
+                        out TelemetryTrendChart? chart))
+                {
+                    chart = new TelemetryTrendChart(metric.Name, metric.Unit)
+                    {
+                        Width = TrendChartWidth,
+                        Height = TrendChartHeight,
+                        Margin = new Padding(6)
+                    };
+                    page.TrendCharts.Add(metric.Name, chart);
+                    page.TrendsPanel.Controls.Add(chart);
+                }
+
+                chart.UpdateSeries(metric.Name, metric.Unit, samples);
+            }
+
+            foreach (string chartName in page.TrendCharts.Keys
+                         .Where(name => metrics.Count > 0 && !activeChartNames.Contains(name))
+                         .ToArray())
+            {
+                TelemetryTrendChart chart = page.TrendCharts[chartName];
+                page.TrendCharts.Remove(chartName);
+                page.TrendsPanel.Controls.Remove(chart);
+                chart.Dispose();
+            }
+
+            page.TrendsTitle.Visible = page.TrendCharts.Count > 0;
+            page.TrendsPanel.Visible = page.TrendCharts.Count > 0;
+        }
+
+        private void LayoutRoomPage(RoomPageControls page)
+        {
+            int availableWidth = Math.Max(0, page.Content.ClientSize.Width - 28);
+            if (availableWidth == 0)
+            {
+                return;
+            }
+
+            page.TrendsTitle.Width = availableWidth;
+            page.TrendsPanel.Width = availableWidth;
+            page.ReadingsTitle.Width = availableWidth;
+            page.MetricsPanel.Width = availableWidth;
+            page.EmptyState.Location = new Point(12, 12);
+            page.EmptyState.Size = new Size(
+                availableWidth,
+                Math.Max(220, page.Content.ClientSize.Height - 24));
+
+            int contentY = 12;
+            if (page.TrendCharts.Count > 0)
+            {
+                int chartWidth = Math.Max(220, Math.Min(TrendChartWidth, availableWidth - 8));
+                int chartsPerRow = Math.Max(
+                    1,
+                    (availableWidth + 2) / (chartWidth + 14));
+                int chartRows = (page.TrendCharts.Count + chartsPerRow - 1) / chartsPerRow;
+
+                page.TrendsTitle.Location = new Point(12, contentY);
+                contentY += page.TrendsTitle.Height + 4;
+                page.TrendsPanel.Location = new Point(12, contentY);
+                page.TrendsPanel.Height = chartRows * (TrendChartHeight + 12);
+                foreach (TelemetryTrendChart chart in page.TrendCharts.Values)
+                {
+                    chart.Width = chartWidth;
+                }
+
+                contentY += page.TrendsPanel.Height + 8;
+            }
+
+            if (page.MetricsPanel.Visible)
+            {
+                int metricCardWidth = 266;
+                int metricsPerRow = Math.Max(1, availableWidth / metricCardWidth);
+                int metricRows = (page.MetricsPanel.Controls.Count + metricsPerRow - 1) /
+                    metricsPerRow;
+
+                page.ReadingsTitle.Location = new Point(12, contentY);
+                contentY += page.ReadingsTitle.Height + 4;
+                page.MetricsPanel.Location = new Point(12, contentY);
+                page.MetricsPanel.Height = metricRows * 172;
+                contentY += page.MetricsPanel.Height + 12;
+            }
+            else
+            {
+                page.EmptyState.Location = new Point(12, contentY);
+                contentY += page.EmptyState.Height + 12;
+            }
+
+            page.Content.AutoScrollMinSize = new Size(0, contentY);
         }
 
         private static IReadOnlyList<TelemetryMetric> GetDisplayMetrics(
@@ -1254,6 +1462,13 @@ namespace Roundtable_Hold_SCADA_HMI
 
             return metrics;
         }
+
+        private static bool TryParseMetricValue(string value, out decimal numericValue) =>
+            decimal.TryParse(
+                value,
+                NumberStyles.Number,
+                CultureInfo.InvariantCulture,
+                out numericValue);
 
         private Panel CreateTelemetryMetricCard(TelemetryMetric metric)
         {
@@ -1354,7 +1569,7 @@ namespace Roundtable_Hold_SCADA_HMI
         {
             _activeRoomPageId = null;
             ChangePageHeading(title, description);
-            _pageBodyPanel.Controls.Clear();
+            ClearPageBody();
 
             TableLayoutPanel placeholderLayout = new()
             {
@@ -1577,7 +1792,7 @@ namespace Roundtable_Hold_SCADA_HMI
 
             Label nameLabel = new Label
             {
-                AutoSize = true,
+                AutoSize = false,
                 Text = roomName,
                 ForeColor = _primaryTextColor,
                 Font = new Font(
@@ -1585,21 +1800,26 @@ namespace Roundtable_Hold_SCADA_HMI
                     11F,
                     FontStyle.Bold
                 ),
-                Location = new Point(18, 12)
+                Location = new Point(18, 9),
+                Height = 23,
+                AutoEllipsis = true
             };
 
             Label purposeLabel = new Label
             {
-                AutoSize = true,
+                AutoSize = false,
                 Text = roomPurpose,
                 ForeColor = _secondaryTextColor,
                 Font = new Font("Segoe UI", 8.5F),
-                Location = new Point(19, 38)
+                Location = new Point(19, 32),
+                Height = 18,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                AutoEllipsis = true
             };
 
             Label statusLabel = new Label
             {
-                AutoSize = true,
+                AutoSize = false,
                 Text = "●  OFFLINE",
                 ForeColor = Color.Gray,
                 Font = new Font(
@@ -1607,19 +1827,21 @@ namespace Roundtable_Hold_SCADA_HMI
                     9F,
                     FontStyle.Bold
                 ),
-                Location = new Point(18, 61)
+                Width = 112,
+                Height = 23,
+                TextAlign = ContentAlignment.MiddleRight,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
 
             Label telemetryLabel = new Label
             {
-                AutoSize = true,
+                AutoSize = false,
                 Text = telemetryText,
                 ForeColor = _secondaryTextColor,
                 Font = new Font("Segoe UI", 8.5F),
                 TextAlign = ContentAlignment.MiddleLeft,
-                Anchor =
-                    AnchorStyles.Top |
-                    AnchorStyles.Right
+                AutoEllipsis = true,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom
             };
 
             if (deviceId != null)
@@ -1634,17 +1856,28 @@ namespace Roundtable_Hold_SCADA_HMI
             card.Controls.Add(statusLabel);
             card.Controls.Add(telemetryLabel);
 
-            // Keep telemetry aligned to the right side.
+            // Keep the summary on its own full-width row beneath the room identity.
             card.Resize += (_, _) =>
             {
-                telemetryLabel.Left =
-                    card.ClientSize.Width -
-                    telemetryLabel.Width -
-                    18;
-
-                telemetryLabel.Top =
-                    (card.ClientSize.Height -
-                     telemetryLabel.Height) / 2;
+                int nameWidth = Math.Max(
+                    70,
+                    card.ClientSize.Width - statusLabel.Width - 48);
+                nameLabel.SetBounds(18, 9, nameWidth, 23);
+                statusLabel.SetBounds(
+                    card.ClientSize.Width - statusLabel.Width - 18,
+                    9,
+                    statusLabel.Width,
+                    23);
+                purposeLabel.SetBounds(
+                    19,
+                    32,
+                    Math.Max(0, card.ClientSize.Width - 38),
+                    18);
+                telemetryLabel.SetBounds(
+                    19,
+                    52,
+                    Math.Max(0, card.ClientSize.Width - 38),
+                    Math.Max(20, card.ClientSize.Height - 58));
             };
 
             return card;
@@ -1942,17 +2175,179 @@ namespace Roundtable_Hold_SCADA_HMI
         }
 
         private sealed record RoomPageControls(
+            Panel Content,
             Label StatusLabel,
             Panel StatusAccent,
             Label TimestampLabel,
+            Label TrendsTitle,
+            FlowLayoutPanel TrendsPanel,
+            Label ReadingsTitle,
             FlowLayoutPanel MetricsPanel,
-            Label EmptyState);
+            Label EmptyState,
+            Dictionary<string, TelemetryTrendChart> TrendCharts);
 
         private sealed record RoomMapNodeControls(
             string DeviceId,
             Panel Node,
             Label StatusLabel,
             Panel StatusIndicator);
+
+        private sealed record TelemetryTrendSample(
+            DateTime Timestamp,
+            decimal Value);
+
+        private sealed class TelemetryTrendChart : Panel
+        {
+            private static readonly Color ChartLineColor =
+                Color.FromArgb(78, 201, 190);
+
+            private string _metricName;
+            private string _unit;
+            private TelemetryTrendSample[] _samples = Array.Empty<TelemetryTrendSample>();
+
+            public TelemetryTrendChart(string metricName, string unit)
+            {
+                _metricName = metricName;
+                _unit = unit;
+                BackColor = Color.FromArgb(18, 39, 49);
+                AccessibleRole = AccessibleRole.Chart;
+                AccessibleName = $"{metricName} trend chart";
+                AccessibleDescription = $"Recent {metricName} telemetry values plotted over time.";
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+            }
+
+            public void UpdateSeries(
+                string metricName,
+                string unit,
+                IReadOnlyList<TelemetryTrendSample> samples)
+            {
+                _metricName = metricName;
+                _unit = unit;
+                _samples = samples.ToArray();
+                AccessibleName = $"{metricName} trend chart";
+                Invalidate();
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                e.Graphics.SmoothingMode =
+                    System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                e.Graphics.Clear(BackColor);
+
+                using Font titleFont = new("Segoe UI", 9F, FontStyle.Bold);
+                using Font axisFont = new("Segoe UI", 7F);
+                using Font valueFont = new("Segoe UI", 8F, FontStyle.Bold);
+                using SolidBrush titleBrush = new(Color.FromArgb(202, 166, 101));
+                using SolidBrush textBrush = new(Color.FromArgb(165, 180, 191));
+                using SolidBrush lineBrush = new(ChartLineColor);
+                using Pen gridPen = new(Color.FromArgb(47, 69, 78));
+                using Pen linePen = new(ChartLineColor, 2F);
+
+                e.Graphics.DrawString(
+                    _metricName.ToUpperInvariant(),
+                    titleFont,
+                    titleBrush,
+                    12,
+                    10);
+
+                if (_samples.Length > 0)
+                {
+                    string currentValue = $"{FormatValue(_samples[^1].Value)} {_unit}".Trim();
+                    SizeF valueSize = e.Graphics.MeasureString(currentValue, valueFont);
+                    e.Graphics.DrawString(
+                        currentValue,
+                        valueFont,
+                        lineBrush,
+                        Math.Max(12, ClientSize.Width - valueSize.Width - 12),
+                        11);
+                }
+
+                Rectangle plot = new(
+                    58,
+                    42,
+                    Math.Max(1, ClientSize.Width - 72),
+                    Math.Max(1, ClientSize.Height - 78));
+                decimal minimum = _samples.Length == 0 ? 0m : _samples.Min(sample => sample.Value);
+                decimal maximum = _samples.Length == 0 ? 1m : _samples.Max(sample => sample.Value);
+                if (minimum == maximum)
+                {
+                    decimal padding = Math.Max(1m, Math.Abs(minimum) * 0.05m);
+                    minimum -= padding;
+                    maximum += padding;
+                }
+
+                for (int step = 0; step <= 4; step++)
+                {
+                    float y = plot.Bottom - plot.Height * step / 4F;
+                    e.Graphics.DrawLine(gridPen, plot.Left, y, plot.Right, y);
+                    decimal axisValue = minimum + (maximum - minimum) * step / 4m;
+                    string axisLabel = FormatValue(axisValue);
+                    SizeF labelSize = e.Graphics.MeasureString(axisLabel, axisFont);
+                    e.Graphics.DrawString(
+                        axisLabel,
+                        axisFont,
+                        textBrush,
+                        Math.Max(0, plot.Left - labelSize.Width - 6),
+                        y - labelSize.Height / 2);
+                }
+
+                if (_samples.Length > 0)
+                {
+                    PointF[] points = new PointF[_samples.Length];
+                    decimal range = maximum - minimum;
+                    for (int index = 0; index < _samples.Length; index++)
+                    {
+                        float x = _samples.Length == 1
+                            ? plot.Left + plot.Width / 2F
+                            : plot.Left + plot.Width * index / (_samples.Length - 1F);
+                        float y = plot.Bottom -
+                            (float)((_samples[index].Value - minimum) / range) * plot.Height;
+                        points[index] = new PointF(x, y);
+                    }
+
+                    if (points.Length > 1)
+                    {
+                        e.Graphics.DrawLines(linePen, points);
+                    }
+
+                    foreach (PointF point in points)
+                    {
+                        e.Graphics.FillEllipse(
+                            lineBrush,
+                            point.X - 2.5F,
+                            point.Y - 2.5F,
+                            5F,
+                            5F);
+                    }
+
+                    string firstTime = _samples[0].Timestamp.ToLocalTime().ToString(
+                        "HH:mm:ss",
+                        CultureInfo.CurrentCulture);
+                    string lastTime = _samples[^1].Timestamp.ToLocalTime().ToString(
+                        "HH:mm:ss",
+                        CultureInfo.CurrentCulture);
+                    e.Graphics.DrawString(firstTime, axisFont, textBrush, plot.Left, plot.Bottom + 5);
+                    SizeF lastTimeSize = e.Graphics.MeasureString(lastTime, axisFont);
+                    e.Graphics.DrawString(
+                        lastTime,
+                        axisFont,
+                        textBrush,
+                        Math.Max(plot.Left, plot.Right - lastTimeSize.Width),
+                        plot.Bottom + 5);
+                }
+
+                ControlPaint.DrawBorder(
+                    e.Graphics,
+                    ClientRectangle,
+                    Color.FromArgb(61, 81, 89),
+                    ButtonBorderStyle.Solid);
+            }
+
+            private static string FormatValue(decimal value) =>
+                value.ToString("0.##", CultureInfo.CurrentCulture);
+        }
     }
 }
 
