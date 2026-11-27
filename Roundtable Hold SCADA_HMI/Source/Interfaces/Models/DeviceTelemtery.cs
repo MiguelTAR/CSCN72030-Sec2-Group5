@@ -18,8 +18,18 @@
         public string Summary { get; set; } =
             string.Empty;
 
+        public IReadOnlyList<TelemetryMetric> Metrics { get; set; } =
+            Array.Empty<TelemetryMetric>();
+
         // Time at which this information was produced.
         public DateTime Timestamp { get; set; } =
             DateTime.Now;
     }
+
+    public sealed record TelemetryMetric(
+        string Name,
+        string Value,
+        string Unit,
+        decimal? GaugePercent,
+        DeviceStatus Status);
 }

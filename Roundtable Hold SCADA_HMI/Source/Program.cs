@@ -1,4 +1,5 @@
 ﻿using Roundtable_Hold_SCADA_HMI.Source;
+using Roundtable_Hold_SCADA_HMI.Source.Chamber;
 using Roundtable_Hold_SCADA_HMI.Source.Communication;
 using Roundtable_Hold_SCADA_HMI.Source.Forge;
 using Roundtable_Hold_SCADA_HMI.Source.GrandHall;
@@ -23,6 +24,7 @@ namespace Roundtable_Hold_SCADA_HMI
                 "LibraryData.csv");
 
             devices.RegisterDevice(new ForgeSystem(bus));
+            devices.RegisterDevice(new ChamberModule(bus));
             devices.RegisterDevice(new GideonLibrarySystem(bus, libraryCsvPath));
             devices.RegisterDevice(new GrandHallModule(bus));
 

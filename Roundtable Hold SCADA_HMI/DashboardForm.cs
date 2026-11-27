@@ -1,6 +1,7 @@
 ﻿using Roundtable_Hold_SCADA_HMI.Source.Communication;
 using Roundtable_Hold_SCADA_HMI.Source.Messages;
 using Roundtable_Hold_SCADA_HMI.Source.Models;
+using System.Globalization;
 using System;
 using System.Drawing;
 using System.Windows.Forms;
@@ -9,6 +10,11 @@ namespace Roundtable_Hold_SCADA_HMI
 {
     public partial class DashboardForm : Form
     {
+        private const string ForgeDeviceId = "FORGE-001";
+        private const string ChamberDeviceId = "CHAMBER-001";
+        private const string LibraryDeviceId = "LIBRARY-001";
+        private const string GrandHallDeviceId = "HALL-001";
+
         // =========================================================
         // DASHBOARD COLOURS
         // =========================================================
@@ -92,6 +98,14 @@ namespace Roundtable_Hold_SCADA_HMI
 
         private readonly Dictionary<string, (Label StatusLabel, Label TelemetryLabel, Panel Indicator)> _roomCards =
             new(StringComparer.Ordinal);
+
+        private readonly Dictionary<string, DeviceTelemetry> _latestTelemetry =
+            new(StringComparer.Ordinal);
+
+        private readonly Dictionary<string, RoomPageControls> _roomPages =
+            new(StringComparer.Ordinal);
+
+        private string? _activeRoomPageId;
 
         // =========================================================
         // FORM CONSTRUCTOR
@@ -332,9 +346,9 @@ namespace Roundtable_Hold_SCADA_HMI
                     EventHistoryButton_Click
                 );
 
-            Button settingsButton =
+            Button systemButton =
                 CreateNavigationButton(
-                    "⚙   System Settings",
+                    "⚙   System",
                     SettingsButton_Click
                 );
 
@@ -344,7 +358,7 @@ namespace Roundtable_Hold_SCADA_HMI
             navigationPanel.Controls.Add(libraryButton);
             navigationPanel.Controls.Add(grandHallButton);
             navigationPanel.Controls.Add(eventHistoryButton);
-            navigationPanel.Controls.Add(settingsButton);
+            navigationPanel.Controls.Add(systemButton);
 
             _sidebarPanel.Controls.Add(navigationPanel);
 
@@ -649,50 +663,6 @@ namespace Roundtable_Hold_SCADA_HMI
         }
 
         // =========================================================
-        // TEMPORARY MODULE PAGE
-        // =========================================================
-
-        private void ShowTemporaryPage(
-            string title,
-            string description,
-            string message)
-        {
-            ChangePageHeading(title, description);
-
-
-            _pageBodyPanel.Controls.Clear();
-
-            Label temporaryMessage = new Label
-            {
-                AutoSize = true,
-                Text = message,
-                ForeColor = _secondaryTextColor,
-                Font = new Font("Segoe UI", 14F),
-                TextAlign =
-                    ContentAlignment.MiddleCenter
-            };
-
-            _pageBodyPanel.Controls.Add(temporaryMessage);
-
-            void CentreMessage()
-            {
-                temporaryMessage.Left =
-                    (_pageBodyPanel.ClientSize.Width -
-                     temporaryMessage.Width) / 2;
-
-                temporaryMessage.Top =
-                    (_pageBodyPanel.ClientSize.Height -
-                     temporaryMessage.Height) / 2;
-            }
-
-            _pageBodyPanel.Resize += (_, _) =>
-            {
-                CentreMessage();
-            };
-
-            CentreMessage();
-        }
-        // =========================================================
         // MESSAGE BUS SUBSCRIPTION
         // =========================================================
         private void SubscribeToMessages()
@@ -721,7 +691,13 @@ namespace Roundtable_Hold_SCADA_HMI
                 return;
             }
 
+            _latestTelemetry[message.Telemetry.DeviceId] = message.Telemetry;
             UpdateRoomCard(message.Telemetry);
+            if (_activeRoomPageId == message.Telemetry.DeviceId &&
+                _roomPages.TryGetValue(message.Telemetry.DeviceId, out RoomPageControls? page))
+            {
+                UpdateRoomPage(page, message.Telemetry);
+            }
         }
 
         private void UpdateRoomCard(DeviceTelemetry telemetry)
@@ -740,6 +716,412 @@ namespace Roundtable_Hold_SCADA_HMI
                 DeviceStatus.Critical => Color.Red,
                 _ => Color.Gray
             };
+        }
+
+        private void ShowRoomPage(
+            string title,
+            string deviceId,
+            string description,
+            string waitingMessage)
+        {
+            _activeRoomPageId = deviceId;
+            _roomPages.Clear();
+            ChangePageHeading(title, description);
+            _pageBodyPanel.Controls.Clear();
+
+            TableLayoutPanel layout = new()
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                BackColor = _backgroundColor,
+                Padding = new Padding(12)
+            };
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 94F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            Panel header = new()
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.FromArgb(18, 39, 49),
+                Padding = new Padding(18)
+            };
+            Panel statusAccent = new()
+            {
+                Dock = DockStyle.Left,
+                Width = 5,
+                BackColor = Color.Gray
+            };
+            Label statusLabel = new()
+            {
+                AutoSize = true,
+                Text = "●  OFFLINE",
+                Font = new Font("Segoe UI", 11F, FontStyle.Bold),
+                ForeColor = Color.Gray,
+                Location = new Point(20, 15)
+            };
+            Label deviceLabel = new()
+            {
+                AutoSize = true,
+                Text = $"DEVICE  /  {deviceId}",
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                ForeColor = _goldColor,
+                Location = new Point(20, 49)
+            };
+            Label timestampLabel = new()
+            {
+                AutoSize = true,
+                Text = "Awaiting live telemetry",
+                Font = new Font("Segoe UI", 9F),
+                ForeColor = _secondaryTextColor,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
+            };
+            header.Controls.Add(statusAccent);
+            header.Controls.Add(statusLabel);
+            header.Controls.Add(deviceLabel);
+            header.Controls.Add(timestampLabel);
+            header.Resize += (_, _) =>
+            {
+                timestampLabel.Left = header.ClientSize.Width - timestampLabel.Width - 20;
+                timestampLabel.Top = 20;
+            };
+
+            Panel content = new()
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.Transparent,
+                Padding = new Padding(0, 14, 0, 0)
+            };
+            FlowLayoutPanel metricsPanel = new()
+            {
+                Dock = DockStyle.Fill,
+                AutoScroll = true,
+                WrapContents = true,
+                FlowDirection = FlowDirection.LeftToRight,
+                BackColor = Color.Transparent,
+                Padding = new Padding(2)
+            };
+            Label emptyState = new()
+            {
+                Dock = DockStyle.Fill,
+                Text = waitingMessage,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Font = new Font("Segoe UI", 13F),
+                ForeColor = _secondaryTextColor,
+                BackColor = Color.FromArgb(12, 27, 36)
+            };
+            content.Controls.Add(metricsPanel);
+            content.Controls.Add(emptyState);
+
+            layout.Controls.Add(header, 0, 0);
+            layout.Controls.Add(content, 0, 1);
+            _pageBodyPanel.Controls.Add(layout);
+
+            RoomPageControls page = new(
+                statusLabel,
+                statusAccent,
+                timestampLabel,
+                metricsPanel,
+                emptyState);
+            _roomPages[deviceId] = page;
+
+            if (_latestTelemetry.TryGetValue(deviceId, out DeviceTelemetry? telemetry))
+            {
+                UpdateRoomPage(page, telemetry);
+            }
+        }
+
+        private void UpdateRoomPage(RoomPageControls page, DeviceTelemetry telemetry)
+        {
+            Color statusColor = GetStatusColor(telemetry.Status);
+            page.StatusLabel.Text = $"●  {telemetry.Status.ToString().ToUpperInvariant()}";
+            page.StatusLabel.ForeColor = statusColor;
+            page.StatusAccent.BackColor = statusColor;
+            page.TimestampLabel.Text =
+                $"LAST UPDATE  /  {telemetry.Timestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture)}";
+
+            IReadOnlyList<TelemetryMetric> metrics = GetDisplayMetrics(telemetry);
+            page.MetricsPanel.SuspendLayout();
+            page.MetricsPanel.Controls.Clear();
+            foreach (TelemetryMetric metric in metrics)
+            {
+                page.MetricsPanel.Controls.Add(CreateTelemetryMetricCard(metric));
+            }
+            page.MetricsPanel.ResumeLayout(true);
+
+            bool hasMetrics = metrics.Count > 0;
+            page.MetricsPanel.Visible = hasMetrics;
+            page.EmptyState.Visible = !hasMetrics;
+            page.EmptyState.Text = string.IsNullOrWhiteSpace(telemetry.Summary)
+                ? "Live connection established; waiting for metric details."
+                : telemetry.Summary;
+        }
+
+        private static IReadOnlyList<TelemetryMetric> GetDisplayMetrics(
+            DeviceTelemetry telemetry)
+        {
+            if (telemetry.Metrics.Count > 0)
+            {
+                return telemetry.Metrics;
+            }
+
+            List<TelemetryMetric> metrics = new();
+            foreach (string part in telemetry.Summary.Split('|', ','))
+            {
+                int separator = part.IndexOf(':');
+                if (separator <= 0 || separator == part.Length - 1)
+                {
+                    continue;
+                }
+
+                string value = part[(separator + 1)..].Trim();
+                decimal? gauge = null;
+                string unit = string.Empty;
+                string numericText = value.TrimEnd('%', 'C', 'c');
+                if (decimal.TryParse(
+                        numericText,
+                        NumberStyles.Number,
+                        CultureInfo.InvariantCulture,
+                        out decimal number))
+                {
+                    if (value.EndsWith('%'))
+                    {
+                        gauge = Math.Clamp(number, 0m, 100m);
+                        unit = "%";
+                    }
+                    else
+                    {
+                        unit = value.EndsWith("C", StringComparison.OrdinalIgnoreCase)
+                            ? "C"
+                            : string.Empty;
+                        if (unit == "C")
+                        {
+                            gauge = Math.Clamp(number / 10m, 0m, 100m);
+                        }
+                    }
+
+                    value = unit.Length > 0
+                        ? value[..^unit.Length].Trim()
+                        : value;
+                }
+
+                metrics.Add(new TelemetryMetric(
+                    part[..separator].Trim(),
+                    value,
+                    unit,
+                    gauge,
+                    telemetry.Status));
+            }
+
+            return metrics;
+        }
+
+        private Panel CreateTelemetryMetricCard(TelemetryMetric metric)
+        {
+            Color accentColor = GetStatusColor(metric.Status);
+            Panel card = new()
+            {
+                Width = 252,
+                Height = 158,
+                Margin = new Padding(7),
+                BackColor = Color.FromArgb(18, 39, 49),
+                BorderStyle = BorderStyle.FixedSingle
+            };
+            Panel accent = new()
+            {
+                Dock = DockStyle.Left,
+                Width = 4,
+                BackColor = accentColor
+            };
+            Label name = new()
+            {
+                AutoSize = false,
+                Text = metric.Name.ToUpperInvariant(),
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+                ForeColor = _secondaryTextColor,
+                Location = new Point(17, 15),
+                Width = 215,
+                Height = 22,
+                AutoEllipsis = true
+            };
+            Label value = new()
+            {
+                AutoSize = false,
+                Text = string.IsNullOrWhiteSpace(metric.Unit)
+                    ? metric.Value
+                    : $"{metric.Value} {metric.Unit}",
+                Font = new Font("Segoe UI", 20F, FontStyle.Bold),
+                ForeColor = _primaryTextColor,
+                Location = new Point(17, 44),
+                Width = 220,
+                Height = 40,
+                AutoEllipsis = true
+            };
+            Label state = new()
+            {
+                AutoSize = true,
+                Text = metric.Status.ToString().ToUpperInvariant(),
+                Font = new Font("Segoe UI", 8F, FontStyle.Bold),
+                ForeColor = accentColor,
+                Location = new Point(18, 91)
+            };
+            card.Controls.Add(accent);
+            card.Controls.Add(name);
+            card.Controls.Add(value);
+            card.Controls.Add(state);
+
+            if (metric.GaugePercent is decimal gauge)
+            {
+                Panel track = new()
+                {
+                    Location = new Point(18, 123),
+                    Width = 212,
+                    Height = 8,
+                    BackColor = Color.FromArgb(38, 58, 68),
+                    Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom
+                };
+                Panel fill = new()
+                {
+                    Dock = DockStyle.Left,
+                    Width = (int)(track.Width * Math.Clamp(gauge, 0m, 100m) / 100m),
+                    BackColor = accentColor
+                };
+                track.Controls.Add(fill);
+                card.Controls.Add(track);
+                card.Resize += (_, _) =>
+                {
+                    track.Width = card.ClientSize.Width - 40;
+                    fill.Width = (int)(track.Width * Math.Clamp(gauge, 0m, 100m) / 100m);
+                };
+            }
+
+            return card;
+        }
+
+        private static Color GetStatusColor(DeviceStatus status) =>
+            status switch
+            {
+                DeviceStatus.Normal => Color.MediumSeaGreen,
+                DeviceStatus.Warning => Color.Goldenrod,
+                DeviceStatus.Critical => Color.IndianRed,
+                _ => Color.SlateGray
+            };
+
+        private void ShowPhaseFourPlaceholder(
+            string title,
+            string description,
+            string phaseNote,
+            params (string Title, string Description)[] plannedFeatures)
+        {
+            _activeRoomPageId = null;
+            ChangePageHeading(title, description);
+            _pageBodyPanel.Controls.Clear();
+
+            TableLayoutPanel placeholderLayout = new()
+            {
+                Dock = DockStyle.Fill,
+                BackColor = _backgroundColor,
+                Padding = new Padding(18),
+                ColumnCount = 1,
+                RowCount = 3
+            };
+            placeholderLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 188F));
+            placeholderLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52F));
+            placeholderLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            Panel hero = new()
+            {
+                Dock = DockStyle.Top,
+                Height = 188,
+                BackColor = Color.FromArgb(18, 39, 49),
+                Padding = new Padding(28)
+            };
+            Label phase = new()
+            {
+                AutoSize = true,
+                Text = "PHASE 4  /  PLANNED",
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                ForeColor = _goldColor,
+                Location = new Point(28, 24)
+            };
+            Label heroTitle = new()
+            {
+                AutoSize = true,
+                Text = title,
+                Font = new Font("Georgia", 23F, FontStyle.Bold),
+                ForeColor = _primaryTextColor,
+                Location = new Point(28, 54)
+            };
+            Label heroDescription = new()
+            {
+                AutoSize = false,
+                Text = phaseNote,
+                Font = new Font("Segoe UI", 10F),
+                ForeColor = _secondaryTextColor,
+                Location = new Point(30, 101),
+                Width = 700,
+                Height = 54
+            };
+            hero.Controls.Add(phase);
+            hero.Controls.Add(heroTitle);
+            hero.Controls.Add(heroDescription);
+
+            Label sectionTitle = new()
+            {
+                Text = "PLANNED CAPABILITIES",
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                ForeColor = _goldColor,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(8, 0, 0, 0),
+                Dock = DockStyle.Fill
+            };
+            FlowLayoutPanel features = new()
+            {
+                Dock = DockStyle.Fill,
+                AutoScroll = true,
+                WrapContents = true,
+                BackColor = Color.Transparent
+            };
+
+            foreach ((string featureTitle, string featureDescription) in plannedFeatures)
+            {
+                Panel feature = new()
+                {
+                    Width = 285,
+                    Height = 112,
+                    Margin = new Padding(6),
+                    BackColor = Color.FromArgb(15, 33, 42),
+                    BorderStyle = BorderStyle.FixedSingle
+                };
+                Label featureHeading = new()
+                {
+                    AutoSize = false,
+                    Text = featureTitle,
+                    Font = new Font("Segoe UI", 10F, FontStyle.Bold),
+                    ForeColor = _primaryTextColor,
+                    Location = new Point(16, 15),
+                    Width = 250,
+                    Height = 24
+                };
+                Label featureBody = new()
+                {
+                    AutoSize = false,
+                    Text = featureDescription,
+                    Font = new Font("Segoe UI", 9F),
+                    ForeColor = _secondaryTextColor,
+                    Location = new Point(16, 45),
+                    Width = 250,
+                    Height = 54
+                };
+                feature.Controls.Add(featureHeading);
+                feature.Controls.Add(featureBody);
+                features.Controls.Add(feature);
+            }
+
+            placeholderLayout.Controls.Add(hero, 0, 0);
+            placeholderLayout.Controls.Add(sectionTitle, 0, 1);
+            placeholderLayout.Controls.Add(features, 0, 2);
+            _pageBodyPanel.Controls.Add(placeholderLayout);
         }
 
         // Updates the heading above the page body.
@@ -783,7 +1165,7 @@ namespace Roundtable_Hold_SCADA_HMI
                     "Forge System",
                     "Weapon Production",
                     "Temperature: --\nFuel: --\nProduction: --",
-                    deviceId: "FORGE-001"
+                    deviceId: ForgeDeviceId
                 ),
                 0,
                 0
@@ -804,7 +1186,7 @@ namespace Roundtable_Hold_SCADA_HMI
                     "Gideon's Library",
                     "Intelligence and Archives",
                     "Storage: --\nIntegrity: --\nCorrupted: --",
-                    deviceId: "LIBRARY-001"
+                    deviceId: LibraryDeviceId
                 ),
                 0,
                 2
@@ -815,7 +1197,7 @@ namespace Roundtable_Hold_SCADA_HMI
                     "Grand Hall",
                     "Security and Access",
                     "Occupancy: --\nThreat Level: --\nDoors: --",
-                    deviceId: "HALL-001"
+                    deviceId: GrandHallDeviceId
                 ),
                 0,
                 3
@@ -1088,6 +1470,7 @@ namespace Roundtable_Hold_SCADA_HMI
             EventArgs e)
         {
             SelectNavigationButton((Button)sender!);
+            _activeRoomPageId = null;
             ShowOverviewPage();
         }
 
@@ -1097,11 +1480,11 @@ namespace Roundtable_Hold_SCADA_HMI
         {
             SelectNavigationButton((Button)sender!);
 
-            ShowTemporaryPage(
+            ShowRoomPage(
                 "Forge System",
+                ForgeDeviceId,
                 "Weapon production, temperature and fuel.",
-                "The Forge monitoring and control page " +
-                "will be developed here."
+                "No Forge telemetry has arrived from the shared message bus yet."
             );
         }
 
@@ -1111,11 +1494,11 @@ namespace Roundtable_Hold_SCADA_HMI
         {
             SelectNavigationButton((Button)sender!);
 
-            ShowTemporaryPage(
+            ShowRoomPage(
                 "Fia's Chamber",
+                ChamberDeviceId,
                 "Recovery, occupancy and environmental conditions.",
-                "The Fia's Chamber monitoring and control page " +
-                "will be developed here."
+                "Waiting for live Chamber telemetry from the shared message bus."
             );
         }
 
@@ -1125,11 +1508,11 @@ namespace Roundtable_Hold_SCADA_HMI
         {
             SelectNavigationButton((Button)sender!);
 
-            ShowTemporaryPage(
+            ShowRoomPage(
                 "Gideon's Library",
+                LibraryDeviceId,
                 "Archive capacity, integrity and research activity.",
-                "The Library monitoring and control page " +
-                "will be developed here."
+                "No Library telemetry has arrived from the shared message bus yet."
             );
         }
 
@@ -1139,11 +1522,11 @@ namespace Roundtable_Hold_SCADA_HMI
         {
             SelectNavigationButton((Button)sender!);
 
-            ShowTemporaryPage(
+            ShowRoomPage(
                 "Grand Hall",
+                GrandHallDeviceId,
                 "Security, access, occupancy and emergency status.",
-                "The Grand Hall monitoring and control page " +
-                "will be developed here."
+                "No Grand Hall telemetry has arrived from the shared message bus yet."
             );
         }
 
@@ -1153,10 +1536,13 @@ namespace Roundtable_Hold_SCADA_HMI
         {
             SelectNavigationButton((Button)sender!);
 
-            ShowTemporaryPage(
+            ShowPhaseFourPlaceholder(
                 "Event History",
                 "Review telemetry, alarms and control actions.",
-                "SQLite event history will be displayed here."
+                "This space is reserved for durable event and alarm review. Nothing is being recorded or persisted in this phase.",
+                ("Persistent event timeline", "Browse events and alarms after Phase 4 storage is implemented."),
+                ("Search and filters", "Narrow future records by device, severity and time range."),
+                ("Exportable reports", "Prepare a shareable history from persisted system activity.")
             );
         }
 
@@ -1166,10 +1552,13 @@ namespace Roundtable_Hold_SCADA_HMI
         {
             SelectNavigationButton((Button)sender!);
 
-            ShowTemporaryPage(
-                "System Settings",
-                "Configure dashboard and monitoring preferences.",
-                "Application settings will be displayed here."
+            ShowPhaseFourPlaceholder(
+                "System",
+                "Application configuration and operational preferences.",
+                "System configuration is planned for Phase 4. No settings are currently being saved or changed here.",
+                ("Device configuration", "Manage room identity, thresholds and connection details."),
+                ("Operator preferences", "Configure dashboard appearance and display options."),
+                ("Diagnostics", "Review application health and integration status.")
             );
         }
 
@@ -1189,6 +1578,13 @@ namespace Roundtable_Hold_SCADA_HMI
 
             _subscriptions.Clear();
         }
+
+        private sealed record RoomPageControls(
+            Label StatusLabel,
+            Panel StatusAccent,
+            Label TimestampLabel,
+            FlowLayoutPanel MetricsPanel,
+            Label EmptyState);
     }
 }
 

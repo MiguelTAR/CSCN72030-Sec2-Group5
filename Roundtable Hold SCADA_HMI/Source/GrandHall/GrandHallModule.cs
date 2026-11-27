@@ -24,6 +24,7 @@ public sealed class GrandHallModule : IDeviceModule
     private bool? _emergencyOverride;
     private string _summary = "Waiting for data";
     private DeviceStatus _lastPublishedAlarmStatus = DeviceStatus.Normal;
+    private bool _hasValidData;
 
     public string DeviceId => "HALL-001";
     public string DeviceName => "Grand Hall";
@@ -38,6 +39,7 @@ public sealed class GrandHallModule : IDeviceModule
 
     public void Initialize()
     {
+        _hasValidData = false;
         string path = Path.Combine(
             AppContext.BaseDirectory,
             "Source",
@@ -131,6 +133,7 @@ public sealed class GrandHallModule : IDeviceModule
             else
             {
                 _occupancy = occupancy;
+                _hasValidData = true;
                 _door = _doorOverride ?? data[1].Trim();
                 _threat = _threatOverride ?? data[2].Trim();
                 _lighting = _lightingOverride ?? lighting;
@@ -262,6 +265,62 @@ public sealed class GrandHallModule : IDeviceModule
                 DeviceName = DeviceName,
                 Status = Status,
                 Summary = _summary,
+                Metrics = _hasValidData
+                    ? new TelemetryMetric[]
+                    {
+                        new(
+                            "Occupancy",
+                            _occupancy.ToString(),
+                            "people",
+                            Math.Clamp(_occupancy / 30m * 100m, 0m, 100m),
+                            Status == DeviceStatus.Offline
+                                ? DeviceStatus.Offline
+                                : _occupancy > 20 ? DeviceStatus.Warning : DeviceStatus.Normal),
+                        new(
+                            "Threat level",
+                            _threat,
+                            string.Empty,
+                            null,
+                            Status == DeviceStatus.Offline
+                                ? DeviceStatus.Offline
+                                : _threat switch
+                                {
+                                    "High" => DeviceStatus.Critical,
+                                    "Medium" => DeviceStatus.Warning,
+                                    _ => DeviceStatus.Normal
+                                }),
+                        new(
+                            "Doors",
+                            _door,
+                            string.Empty,
+                            null,
+                            Status == DeviceStatus.Offline
+                                ? DeviceStatus.Offline
+                                : _door == "ForcedOpen" ? DeviceStatus.Critical : DeviceStatus.Normal),
+                        new(
+                            "Lighting",
+                            _lighting.ToString(),
+                            "%",
+                            _lighting,
+                            Status == DeviceStatus.Offline
+                                ? DeviceStatus.Offline
+                                : _lighting < 40 ? DeviceStatus.Warning : DeviceStatus.Normal),
+                        new(
+                            "Emergency",
+                            _emergency ? "Active" : "Clear",
+                            string.Empty,
+                            null,
+                            Status == DeviceStatus.Offline
+                                ? DeviceStatus.Offline
+                                : _emergency ? DeviceStatus.Critical : DeviceStatus.Normal),
+                        new(
+                            "Connection",
+                            _connection,
+                            string.Empty,
+                            null,
+                            _connection == "Online" ? DeviceStatus.Normal : DeviceStatus.Offline)
+                    }
+                    : Array.Empty<TelemetryMetric>(),
                 Timestamp = DateTime.Now
             };
         }
