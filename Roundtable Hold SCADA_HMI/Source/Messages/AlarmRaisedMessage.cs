@@ -1,10 +1,20 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
-
-namespace Roundtable_Hold_SCADA_HMI.Source.Messages
+﻿namespace Roundtable_Hold_SCADA_HMI.Source.Messages
 {
-    internal class AlarmRaisedMessage
+    public class AlarmRaisedMessage
     {
+        public string DeviceId { get; set; }
+            = string.Empty;
+
+        public string DeviceName { get; set; }
+            = string.Empty;
+
+        public string Severity { get; set; }
+            = string.Empty;
+
+        public string Description { get; set; }
+            = string.Empty;
+
+        public DateTime Timestamp { get; set; }
+            = DateTime.Now;
     }
 }

@@ -1,10 +1,16 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
-
-namespace Roundtable_Hold_SCADA_HMI.Source.Messages
+﻿namespace Roundtable_Hold_SCADA_HMI.Source.Messages
 {
-    internal class CommandResultMessage
+    public class CommandResultMessage
     {
+        public string DeviceId { get; set; }
+            = string.Empty;
+
+        public bool Success { get; set; }
+
+        public string ResultMessage { get; set; }
+            = string.Empty;
+
+        public DateTime Timestamp { get; set; }
+            = DateTime.Now;
     }
 }
