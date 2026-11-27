@@ -12,6 +12,7 @@ internal sealed class ForgeSystem : IDeviceModule
     private int _currentRow = 1;
     private bool _isMonitoring;
     private bool _manualMode;
+    private bool _hasValidData;
     private System.Threading.Timer? _timer;
     private string _dataError = "Waiting for data";
 
@@ -42,6 +43,7 @@ internal sealed class ForgeSystem : IDeviceModule
     {
         StopMonitoring();
         _manualMode = false;
+        _hasValidData = false;
         _csvLines = Array.Empty<string>();
         _currentRow = 1;
         _dataError = "Forge CSV is unavailable";
@@ -121,9 +123,46 @@ internal sealed class ForgeSystem : IDeviceModule
             DeviceName = DeviceName,
             Status = Status,
             Summary = summary,
+            Metrics = _hasValidData
+                ? new TelemetryMetric[]
+                {
+                    new(
+                        "Temperature",
+                        Temperature.ToString(),
+                        "C",
+                        Math.Clamp(Temperature / 10m, 0m, 100m),
+                        Status == DeviceStatus.Offline ? DeviceStatus.Offline : ToDeviceStatus(_temperatureStatus)),
+                    new(
+                        "Fuel level",
+                        FuelLevel.ToString(),
+                        "%",
+                        FuelLevel,
+                        Status == DeviceStatus.Offline ? DeviceStatus.Offline : ToDeviceStatus(_fuelLevelStatus)),
+                    new(
+                        "Equipment health",
+                        EquipmentHealth.ToString(),
+                        "%",
+                        EquipmentHealth,
+                        Status == DeviceStatus.Offline ? DeviceStatus.Offline : ToDeviceStatus(_equipmentHealthStatus)),
+                    new(
+                        "Production",
+                        ProductionStatus.Replace('_', ' '),
+                        string.Empty,
+                        null,
+                        Status)
+                }
+                : Array.Empty<TelemetryMetric>(),
             Timestamp = DateTime.Now
         };
     }
+
+    private static DeviceStatus ToDeviceStatus(string status) =>
+        status switch
+        {
+            "Critical" => DeviceStatus.Critical,
+            "Warning" => DeviceStatus.Warning,
+            _ => DeviceStatus.Normal
+        };
 
     public void ReadNextRow()
     {
@@ -163,6 +202,7 @@ internal sealed class ForgeSystem : IDeviceModule
         }
 
         _dataError = string.Empty;
+        _hasValidData = true;
         Temperature = temperature;
         FuelLevel = fuelLevel;
         EquipmentHealth = equipmentHealth;

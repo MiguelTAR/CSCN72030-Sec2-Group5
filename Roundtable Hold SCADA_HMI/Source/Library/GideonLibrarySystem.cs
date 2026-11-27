@@ -238,6 +238,26 @@ public sealed class GideonLibrarySystem : IDeviceModule
                 $"Archive Capacity: {capacity} | " +
                 $"Integrity: {integrity} | " +
                 $"Corrupted Records: {corrupted}",
+            Metrics = snapshot.Readings
+                .Select(reading =>
+                {
+                    decimal? gauge = decimal.TryParse(
+                        reading.Value,
+                        System.Globalization.NumberStyles.Number,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        out decimal numericValue) &&
+                        reading.Unit == "%"
+                            ? numericValue
+                            : null;
+
+                    return new TelemetryMetric(
+                        reading.Name,
+                        reading.Value,
+                        reading.Unit,
+                        gauge,
+                        reading.Status);
+                })
+                .ToArray(),
             Timestamp = snapshot.DataAsOfUtc?.ToLocalTime() ?? DateTime.Now
         };
 
