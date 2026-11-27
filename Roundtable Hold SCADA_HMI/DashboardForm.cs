@@ -90,17 +90,8 @@ namespace Roundtable_Hold_SCADA_HMI
             new();
 
 
-        // =========================================================
-        // FORGE CARD REFERENCES
-        // =========================================================
-
-        // These allow the dashboard to update the Forge card later.
-
-        private Label? _forgeStatusLabel;
-
-        private Label? _forgeTelemetryLabel;
-
-        private Panel? _forgeStatusIndicator;
+        private readonly Dictionary<string, (Label StatusLabel, Label TelemetryLabel, Panel Indicator)> _roomCards =
+            new(StringComparer.Ordinal);
 
         // =========================================================
         // FORM CONSTRUCTOR
@@ -730,63 +721,25 @@ namespace Roundtable_Hold_SCADA_HMI
                 return;
             }
 
-            if (message.Telemetry.DeviceId ==
-                "FORGE-001")
-            {              
-                UpdateForgeCard(
-                    message.Telemetry
-                );
-            }
+            UpdateRoomCard(message.Telemetry);
         }
 
-        private void UpdateForgeCard(
-    DeviceTelemetry telemetry)
+        private void UpdateRoomCard(DeviceTelemetry telemetry)
         {
-            if (_forgeStatusLabel != null)
+            if (!_roomCards.TryGetValue(telemetry.DeviceId, out var card))
             {
-                _forgeStatusLabel.Text =
-                    $"● {telemetry.Status}";
+                return;
             }
 
-            if (_forgeTelemetryLabel != null)
+            card.StatusLabel.Text = $"●  {telemetry.Status}";
+            card.TelemetryLabel.Text = telemetry.Summary;
+            card.Indicator.BackColor = telemetry.Status switch
             {
-                _forgeTelemetryLabel.Text =
-                    telemetry.Summary;
-            }
-
-            if (_forgeStatusIndicator != null)
-            {
-                switch (telemetry.Status)
-                {
-                    case DeviceStatus.Normal:
-
-                        _forgeStatusIndicator.BackColor =
-                            Color.LimeGreen;
-
-                        break;
-
-                    case DeviceStatus.Warning:
-
-                        _forgeStatusIndicator.BackColor =
-                            Color.Gold;
-
-                        break;
-
-                    case DeviceStatus.Critical:
-
-                        _forgeStatusIndicator.BackColor =
-                            Color.Red;
-
-                        break;
-
-                    default:
-
-                        _forgeStatusIndicator.BackColor =
-                            Color.Gray;
-
-                        break;
-                }
-            }
+                DeviceStatus.Normal => Color.LimeGreen,
+                DeviceStatus.Warning => Color.Gold,
+                DeviceStatus.Critical => Color.Red,
+                _ => Color.Gray
+            };
         }
 
         // Updates the heading above the page body.
@@ -803,6 +756,7 @@ namespace Roundtable_Hold_SCADA_HMI
         // =======================================================
         private Panel CreateRoomStatusPanel()
         {
+            _roomCards.Clear();
             Panel outerPanel = CreateDashboardSection();
 
             Label title = CreateSectionTitle("Room Status");
@@ -829,7 +783,7 @@ namespace Roundtable_Hold_SCADA_HMI
                     "Forge System",
                     "Weapon Production",
                     "Temperature: --\nFuel: --\nProduction: --",
-                    true
+                    deviceId: "FORGE-001"
                 ),
                 0,
                 0
@@ -849,7 +803,8 @@ namespace Roundtable_Hold_SCADA_HMI
                 CreateRoomStatusCard(
                     "Gideon's Library",
                     "Intelligence and Archives",
-                    "Storage: --\nIntegrity: --\nCorrupted: --"
+                    "Storage: --\nIntegrity: --\nCorrupted: --",
+                    deviceId: "LIBRARY-001"
                 ),
                 0,
                 2
@@ -859,7 +814,8 @@ namespace Roundtable_Hold_SCADA_HMI
                 CreateRoomStatusCard(
                     "Grand Hall",
                     "Security and Access",
-                    "Occupancy: --\nThreat Level: --\nDoors: --"
+                    "Occupancy: --\nThreat Level: --\nDoors: --",
+                    deviceId: "HALL-001"
                 ),
                 0,
                 3
@@ -876,10 +832,10 @@ namespace Roundtable_Hold_SCADA_HMI
         // =======================================================
 
         private Panel CreateRoomStatusCard(
-      string roomName,
-      string roomPurpose,
-      string telemetryText,
-      bool isForgeCard = false)
+            string roomName,
+            string roomPurpose,
+            string telemetryText,
+            string? deviceId = null)
         {
             Panel card = new Panel
             {
@@ -896,14 +852,6 @@ namespace Roundtable_Hold_SCADA_HMI
                 Width = 5,
                 Dock = DockStyle.Left
             };
-
-            // ADDED
-            if (isForgeCard)
-            {
-                _forgeStatusIndicator =
-                    statusIndicator;
-            }
-
 
             Label nameLabel = new Label
             {
@@ -940,13 +888,6 @@ namespace Roundtable_Hold_SCADA_HMI
                 Location = new Point(18, 61)
             };
 
-            if (isForgeCard)
-            {
-                _forgeStatusLabel =
-                    statusLabel;
-            }
-
-
             Label telemetryLabel = new Label
             {
                 AutoSize = true,
@@ -959,10 +900,10 @@ namespace Roundtable_Hold_SCADA_HMI
                     AnchorStyles.Right
             };
 
-            if (isForgeCard)
+            if (deviceId != null)
             {
-                _forgeTelemetryLabel =
-                    telemetryLabel;
+                _roomCards[deviceId] =
+                    (statusLabel, telemetryLabel, statusIndicator);
             }
 
             card.Controls.Add(statusIndicator);
@@ -1241,14 +1182,12 @@ namespace Roundtable_Hold_SCADA_HMI
             object? sender,
             FormClosingEventArgs e)
         {
-            /*
-             * Later this will:
-             *
-             * 1. Stop the telemetry refresh timer.
-             * 2. Stop every room module.
-             * 3. Close database resources.
-             * 4. Save dashboard settings.
-             */
+            foreach (IDisposable subscription in _subscriptions)
+            {
+                subscription.Dispose();
+            }
+
+            _subscriptions.Clear();
         }
     }
 }

@@ -1,6 +1,8 @@
-﻿using Roundtable_Hold_SCADA_HMI.Source.Communication;
-using Roundtable_Hold_SCADA_HMI.Source.Messages;
-using Roundtable_Hold_SCADA_HMI.Source.Testing;
+﻿using Roundtable_Hold_SCADA_HMI.Source;
+using Roundtable_Hold_SCADA_HMI.Source.Communication;
+using Roundtable_Hold_SCADA_HMI.Source.Forge;
+using Roundtable_Hold_SCADA_HMI.Source.GrandHall;
+using Roundtable_Hold_SCADA_HMI.Source.Library;
 
 namespace Roundtable_Hold_SCADA_HMI
 {
@@ -11,22 +13,23 @@ namespace Roundtable_Hold_SCADA_HMI
         {
             ApplicationConfiguration.Initialize();
 
-            IMessageBus bus =
-                new RoundTableMessageBus();
-            
+            IMessageBus bus = new RoundTableMessageBus();
+            DashboardForm dashboard = new DashboardForm(bus);
 
-            MockDevicePublisher publisher =
-    new MockDevicePublisher(bus);
+            Dashboard devices = new Dashboard();
+            string libraryCsvPath = Path.Combine(
+                AppContext.BaseDirectory,
+                "Data",
+                "LibraryData.csv");
 
-            DashboardForm dashboard =
-                new DashboardForm(bus);
+            devices.RegisterDevice(new ForgeSystem(bus));
+            devices.RegisterDevice(new GideonLibrarySystem(bus, libraryCsvPath));
+            devices.RegisterDevice(new GrandHallModule(bus));
 
-            publisher.PublishForgeTelemetry();
+            dashboard.Shown += (_, _) => devices.StartMonitoring();
+            dashboard.FormClosed += (_, _) => devices.StopMonitoring();
 
-            Application.Run(
-                dashboard
-            );
-
+            Application.Run(dashboard);
         }
     }
 }
