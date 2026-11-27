@@ -1,24 +1,36 @@
 ﻿using Roundtable_Hold_SCADA_HMI.Source.Communication;
 using Roundtable_Hold_SCADA_HMI.Source.Messages;
 using Roundtable_Hold_SCADA_HMI.Source.Testing;
-namespace Roundtable_Hold_SCADA_HMI;
 
-    
+namespace Roundtable_Hold_SCADA_HMI
+{
     internal static class Program
     {
-
-        // Windows Forms applications require STAThread.
         [STAThread]
         static void Main()
         {
-            // Applies the standard Windows Forms configuration.
             ApplicationConfiguration.Initialize();
 
-            // Opens the dashboard form.
-            // The application continues running until the form is closed.
-            Application.Run(new DashboardForm());
+            IMessageBus bus =
+                new RoundTableMessageBus();
+
+            bus.Subscribe<TelemetryUpdatedMessage>(
+                message =>
+                {
+                    Console.WriteLine(
+                        $"Received: {message.Telemetry.DeviceName}"
+                    );
+                }
+            );
+
+            MockDevicePublisher publisher =
+                new MockDevicePublisher(bus);
+
+            publisher.PublishForgeTelemetry();
+
+            Application.Run(
+                new DashboardForm(bus)
+            );
         }
     }
 }
-
-//Creating Message Bus

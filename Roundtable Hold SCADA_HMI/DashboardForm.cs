@@ -1,8 +1,9 @@
-﻿using System;
+﻿using Roundtable_Hold_SCADA_HMI.Source.Communication;
+using Roundtable_Hold_SCADA_HMI.Source.Messages;
+using Roundtable_Hold_SCADA_HMI.Source.Models;
+using System;
 using System.Drawing;
 using System.Windows.Forms;
-using Roundtable_Hold_SCADA_HMI.Source.Communication;
-using Roundtable_Hold_SCADA_HMI.Source.Messages;
 
 namespace Roundtable_Hold_SCADA_HMI
 {
@@ -79,21 +80,45 @@ namespace Roundtable_Hold_SCADA_HMI
 
 
         // =========================================================
+        // MESSAGE BUS
+        // =========================================================
+
+        private readonly IMessageBus _messageBus;
+
+        // Active subscriptions.
+        private readonly List<IDisposable> _subscriptions =
+            new();
+
+
+        // =========================================================
+        // FORGE CARD REFERENCES
+        // =========================================================
+
+        // These allow the dashboard to update the Forge card later.
+
+        private Label? _forgeStatusLabel;
+
+        private Label? _forgeTelemetryLabel;
+
+        private Panel? _forgeStatusIndicator;
+
+        // =========================================================
         // FORM CONSTRUCTOR
         // =========================================================
 
-        public DashboardForm()
+        public DashboardForm(
+    IMessageBus messageBus)
         {
-            // Loads the generated Windows Forms setup.
             InitializeComponent();
 
-            // Configures the main application window.
+            _messageBus = messageBus;
+
             ConfigureWindow();
 
-            // Creates the header, sidebar, and content area.
             BuildDashboardLayout();
 
-            // Opens the overview page first.
+            SubscribeToMessages();
+
             ShowOverviewPage();
         }
 
@@ -643,6 +668,7 @@ namespace Roundtable_Hold_SCADA_HMI
         {
             ChangePageHeading(title, description);
 
+
             _pageBodyPanel.Controls.Clear();
 
             Label temporaryMessage = new Label
@@ -675,7 +701,93 @@ namespace Roundtable_Hold_SCADA_HMI
 
             CentreMessage();
         }
+        // =========================================================
+        // MESSAGE BUS SUBSCRIPTION
+        // =========================================================
+        private void SubscribeToMessages()
+        {
+            IDisposable telemetrySubscription =
+                _messageBus.Subscribe<TelemetryUpdatedMessage>(
+                    HandleTelemetryUpdated
+                );
 
+            _subscriptions.Add(
+                telemetrySubscription
+            );
+        }
+
+        private void HandleTelemetryUpdated(
+      TelemetryUpdatedMessage message)
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(
+                    () => HandleTelemetryUpdated(
+                        message
+                    )
+                );
+
+                return;
+            }
+
+            if (message.Telemetry.DeviceId ==
+                "FORGE-001")
+            {
+                UpdateForgeCard(
+                    message.Telemetry
+                );
+            }
+        }
+
+        private void UpdateForgeCard(
+    DeviceTelemetry telemetry)
+        {
+            if (_forgeStatusLabel != null)
+            {
+                _forgeStatusLabel.Text =
+                    $"● {telemetry.Status}";
+            }
+
+            if (_forgeTelemetryLabel != null)
+            {
+                _forgeTelemetryLabel.Text =
+                    telemetry.Summary;
+            }
+
+            if (_forgeStatusIndicator != null)
+            {
+                switch (telemetry.Status)
+                {
+                    case DeviceStatus.Normal:
+
+                        _forgeStatusIndicator.BackColor =
+                            Color.LimeGreen;
+
+                        break;
+
+                    case DeviceStatus.Warning:
+
+                        _forgeStatusIndicator.BackColor =
+                            Color.Gold;
+
+                        break;
+
+                    case DeviceStatus.Critical:
+
+                        _forgeStatusIndicator.BackColor =
+                            Color.Red;
+
+                        break;
+
+                    default:
+
+                        _forgeStatusIndicator.BackColor =
+                            Color.Gray;
+
+                        break;
+                }
+            }
+        }
 
         // Updates the heading above the page body.
         private void ChangePageHeading(
@@ -716,7 +828,8 @@ namespace Roundtable_Hold_SCADA_HMI
                 CreateRoomStatusCard(
                     "Forge System",
                     "Weapon Production",
-                    "Temperature: --\nFuel: --\nProduction: --"
+                    "Temperature: --\nFuel: --\nProduction: --",
+                    true
                 ),
                 0,
                 0
@@ -763,9 +876,10 @@ namespace Roundtable_Hold_SCADA_HMI
         // =======================================================
 
         private Panel CreateRoomStatusCard(
-    string roomName,
-    string roomPurpose,
-    string telemetryText)
+      string roomName,
+      string roomPurpose,
+      string telemetryText,
+      bool isForgeCard = false)
         {
             Panel card = new Panel
             {
@@ -782,6 +896,14 @@ namespace Roundtable_Hold_SCADA_HMI
                 Width = 5,
                 Dock = DockStyle.Left
             };
+
+            // ADDED
+            if (isForgeCard)
+            {
+                _forgeStatusIndicator =
+                    statusIndicator;
+            }
+
 
             Label nameLabel = new Label
             {
@@ -818,6 +940,13 @@ namespace Roundtable_Hold_SCADA_HMI
                 Location = new Point(18, 61)
             };
 
+            if (isForgeCard)
+            {
+                _forgeStatusLabel =
+                    statusLabel;
+            }
+
+
             Label telemetryLabel = new Label
             {
                 AutoSize = true,
@@ -829,6 +958,12 @@ namespace Roundtable_Hold_SCADA_HMI
                     AnchorStyles.Top |
                     AnchorStyles.Right
             };
+
+            if (isForgeCard)
+            {
+                _forgeTelemetryLabel =
+                    telemetryLabel;
+            }
 
             card.Controls.Add(statusIndicator);
             card.Controls.Add(nameLabel);
