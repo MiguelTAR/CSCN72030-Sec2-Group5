@@ -732,7 +732,7 @@ namespace Roundtable_Hold_SCADA_HMI
 
             if (message.Telemetry.DeviceId ==
                 "FORGE-001")
-            {
+            {              
                 UpdateForgeCard(
                     message.Telemetry
                 );

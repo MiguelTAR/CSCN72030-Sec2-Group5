@@ -13,24 +13,20 @@ namespace Roundtable_Hold_SCADA_HMI
 
             IMessageBus bus =
                 new RoundTableMessageBus();
-
-            bus.Subscribe<TelemetryUpdatedMessage>(
-                message =>
-                {
-                    Console.WriteLine(
-                        $"Received: {message.Telemetry.DeviceName}"
-                    );
-                }
-            );
+            
 
             MockDevicePublisher publisher =
-                new MockDevicePublisher(bus);
+    new MockDevicePublisher(bus);
+
+            DashboardForm dashboard =
+                new DashboardForm(bus);
 
             publisher.PublishForgeTelemetry();
 
             Application.Run(
-                new DashboardForm(bus)
+                dashboard
             );
+
         }
     }
 }
