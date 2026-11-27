@@ -1,122 +1,37 @@
-﻿namespace Roundtable_Hold_SCADA_HMI.Source.Communication
+﻿using Roundtable_Hold_SCADA_HMI.Source.Communication;
+using Roundtable_Hold_SCADA_HMI.Source.Messages;
+using Roundtable_Hold_SCADA_HMI.Source.Models;
+
+namespace Roundtable_Hold_SCADA_HMI.Source.Testing
 {
-    public class RoundtableMessageBus : IMessageBus
+    public class MockDevicePublisher
     {
-        private readonly Dictionary<Type, List<Delegate>>
-            _subscribers = new();
+        private readonly IMessageBus _messageBus;
 
-        private readonly object _lock = new();
-
-        public void Publish<TMessage>(TMessage message)
+        public MockDevicePublisher(
+            IMessageBus messageBus)
         {
-            if (message == null)
-            {
-                throw new ArgumentNullException(
-                    nameof(message)
-                );
-            }
-
-            List<Delegate> handlers;
-
-            lock (_lock)
-            {
-                Type messageType =
-                    typeof(TMessage);
-
-                if (!_subscribers.TryGetValue(
-                    messageType,
-                    out List<Delegate>? found))
-                {
-                    return;
-                }
-
-                handlers =
-                    new List<Delegate>(found);
-            }
-
-            foreach (Delegate handler in handlers)
-            {
-                Action<TMessage> typedHandler =
-                    (Action<TMessage>)handler;
-
-                typedHandler(message);
-            }
+            _messageBus = messageBus;
         }
 
-        public IDisposable Subscribe<TMessage>(
-            Action<TMessage> handler)
+        public void PublishForgeTelemetry()
         {
-            lock (_lock)
-            {
-                Type messageType =
-                    typeof(TMessage);
-
-                if (!_subscribers.ContainsKey(
-                    messageType))
+            DeviceTelemetry telemetry =
+                new DeviceTelemetry
                 {
-                    _subscribers[messageType] =
-                        new List<Delegate>();
-                }
+                    DeviceId = "FORGE-001",
+                    DeviceName = "Forge System",
+                    Status = DeviceStatus.Normal,
+                    Summary =
+                        "Temperature: 782°C | Fuel: 68%",
+                    Timestamp = DateTime.Now
+                };
 
-                _subscribers[messageType]
-                    .Add(handler);
-            }
-
-            return new Subscription(
-                () => Unsubscribe(handler)
+            _messageBus.Publish(
+                new TelemetryUpdatedMessage(
+                    telemetry
+                )
             );
-        }
-
-        private void Unsubscribe<TMessage>(
-            Action<TMessage> handler)
-        {
-            lock (_lock)
-            {
-                Type messageType =
-                    typeof(TMessage);
-
-                if (!_subscribers.TryGetValue(
-                    messageType,
-                    out List<Delegate>? handlers))
-                {
-                    return;
-                }
-
-                handlers.Remove(handler);
-
-                if (handlers.Count == 0)
-                {
-                    _subscribers.Remove(
-                        messageType
-                    );
-                }
-            }
-        }
-
-        private class Subscription
-            : IDisposable
-        {
-            private readonly Action _remove;
-
-            private bool _disposed;
-
-            public Subscription(
-                Action remove)
-            {
-                _remove = remove;
-            }
-
-            public void Dispose()
-            {
-                if (_disposed)
-                {
-                    return;
-                }
-
-                _remove();
-
-                _disposed = true;
-            }
         }
     }
 }
