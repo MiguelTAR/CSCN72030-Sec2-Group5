@@ -122,7 +122,8 @@ public sealed class GrandHallModule : IDeviceModule
                 !bool.TryParse(data[4], out bool emergency) ||
                 occupancy < 0 ||
                 lighting is < 0 or > 100 ||
-                data[1].Trim() is not ("Open" or "Closed" or "ForcedOpen") ||
+                data[1].Trim() is not
+                    ("Open" or "Closed" or "Unlocked" or "Locked" or "ForcedOpen") ||
                 data[2].Trim() is not ("Low" or "Medium" or "High") ||
                 data[5].Trim() is not ("Online" or "Offline"))
             {

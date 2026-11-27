@@ -192,7 +192,7 @@ public sealed class GideonLibrarySystem : IDeviceModule
             .ToArray();
 
         HashSet<string> currentAlarmKeys = alarms
-            .Select(alarm => $"{alarm.DeviceId}|{alarm.Severity}|{alarm.Message}")
+            .Select(alarm => $"{alarm.DeviceId}|{alarm.Severity}")
             .ToHashSet(StringComparer.Ordinal);
 
         LibraryAlarm[] newAlarms;
@@ -201,7 +201,7 @@ public sealed class GideonLibrarySystem : IDeviceModule
             newAlarms = alarms
                 .Where(alarm =>
                     !_activeAlarmKeys.Contains(
-                        $"{alarm.DeviceId}|{alarm.Severity}|{alarm.Message}"))
+                        $"{alarm.DeviceId}|{alarm.Severity}"))
                 .ToArray();
 
             _activeAlarmKeys.Clear();

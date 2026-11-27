@@ -1175,7 +1175,8 @@ namespace Roundtable_Hold_SCADA_HMI
                 CreateRoomStatusCard(
                     "Fia's Chamber",
                     "Recovery and Rest",
-                    "Occupancy: --\nTemperature: --\nRecovery: --"
+                    "Occupancy: --\nTemperature: --\nRecovery: --",
+                    deviceId: ChamberDeviceId
                 ),
                 0,
                 1
