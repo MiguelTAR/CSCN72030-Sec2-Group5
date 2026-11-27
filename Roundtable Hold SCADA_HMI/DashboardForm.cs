@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Drawing;
 using System.Windows.Forms;
+using Roundtable_Hold_SCADA_HMI.Source.Communication;
+using Roundtable_Hold_SCADA_HMI.Source.Messages;
 
 namespace Roundtable_Hold_SCADA_HMI
 {
