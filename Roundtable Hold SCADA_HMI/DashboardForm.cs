@@ -14,6 +14,13 @@ namespace Roundtable_Hold_SCADA_HMI
         private const string ChamberDeviceId = "CHAMBER-001";
         private const string LibraryDeviceId = "LIBRARY-001";
         private const string GrandHallDeviceId = "HALL-001";
+        private static readonly string[] RoomDeviceIds =
+        [
+            ForgeDeviceId,
+            ChamberDeviceId,
+            LibraryDeviceId,
+            GrandHallDeviceId
+        ];
 
         // =========================================================
         // DASHBOARD COLOURS
@@ -236,12 +243,12 @@ namespace Roundtable_Hold_SCADA_HMI
                 )
             };
 
-            // Starts gray because no real room modules are connected.
+            // Changes to the aggregate state as room telemetry arrives.
             _overallStatusLabel = new Label
             {
                 AutoSize = true,
-                Text = "●  OFFLINE",
-                ForeColor = Color.Gray,
+                Text = "●  CONNECTING",
+                ForeColor = Color.SlateGray,
                 Font = new Font(
                     "Segoe UI",
                     16F,
@@ -692,12 +699,53 @@ namespace Roundtable_Hold_SCADA_HMI
             }
 
             _latestTelemetry[message.Telemetry.DeviceId] = message.Telemetry;
+            UpdateOverallSystemStatus();
             UpdateRoomCard(message.Telemetry);
             if (_activeRoomPageId == message.Telemetry.DeviceId &&
                 _roomPages.TryGetValue(message.Telemetry.DeviceId, out RoomPageControls? page))
             {
                 UpdateRoomPage(page, message.Telemetry);
             }
+        }
+
+        private void UpdateOverallSystemStatus()
+        {
+            DeviceTelemetry[] roomTelemetry = RoomDeviceIds
+                .Where(deviceId => _latestTelemetry.ContainsKey(deviceId))
+                .Select(deviceId => _latestTelemetry[deviceId])
+                .ToArray();
+
+            string status;
+            Color color;
+
+            if (roomTelemetry.Any(telemetry => telemetry.Status == DeviceStatus.Critical))
+            {
+                status = "CRITICAL";
+                color = Color.IndianRed;
+            }
+            else if (roomTelemetry.Any(telemetry => telemetry.Status == DeviceStatus.Warning))
+            {
+                status = "WARNING";
+                color = Color.Goldenrod;
+            }
+            else if (roomTelemetry.Any(telemetry => telemetry.Status == DeviceStatus.Offline))
+            {
+                status = "DEGRADED";
+                color = Color.DarkOrange;
+            }
+            else if (roomTelemetry.Length < RoomDeviceIds.Length)
+            {
+                status = "CONNECTING";
+                color = Color.SlateGray;
+            }
+            else
+            {
+                status = "ONLINE";
+                color = Color.MediumSeaGreen;
+            }
+
+            _overallStatusLabel.Text = $"●  {status}";
+            _overallStatusLabel.ForeColor = color;
         }
 
         private void UpdateRoomCard(DeviceTelemetry telemetry)
