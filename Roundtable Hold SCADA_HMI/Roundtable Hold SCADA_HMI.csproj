@@ -9,4 +9,22 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <None Remove="Source\GrandHall\GrandHallData.csv" />
+    <None Remove="Data\LibraryData.csv" />
+    <None Remove="Source\Forge\ForgeData.csv" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Source\GrandHall\GrandHallData.csv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Data\LibraryData.csv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Source\Forge\ForgeData.csv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
 </Project>
