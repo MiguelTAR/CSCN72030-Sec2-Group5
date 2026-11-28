@@ -4,18 +4,25 @@ using Roundtable_Hold_SCADA_HMI.Source.Communication;
 using Roundtable_Hold_SCADA_HMI.Source.Forge;
 using Roundtable_Hold_SCADA_HMI.Source.GrandHall;
 using Roundtable_Hold_SCADA_HMI.Source.Library;
+using Roundtable_Hold_SCADA_HMI.Source.Persistence;
 
 namespace Roundtable_Hold_SCADA_HMI
 {
     internal static class Program
     {
         [STAThread]
-        static void Main()
+        static async Task Main()
         {
             ApplicationConfiguration.Initialize();
 
             IMessageBus bus = new RoundTableMessageBus();
-            DashboardForm dashboard = new DashboardForm(bus);
+            string dataDirectory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "RoundtableHold");
+            string databasePath = Path.Combine(dataDirectory, "events.db");
+            await using SQLiteEventRepository eventRepository =
+                new(databasePath);
+            DashboardForm dashboard = new DashboardForm(bus, eventRepository);
 
             Dashboard devices = new Dashboard();
             string libraryCsvPath = Path.Combine(
