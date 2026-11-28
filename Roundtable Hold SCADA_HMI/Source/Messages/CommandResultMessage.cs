@@ -5,6 +5,9 @@
         public string DeviceId { get; set; }
             = string.Empty;
 
+        public string CommandName { get; set; }
+            = string.Empty;
+
         public bool Success { get; set; }
 
         public string ResultMessage { get; set; }

@@ -1,9 +1,14 @@
 ﻿using Roundtable_Hold_SCADA_HMI.Source.Communication;
 using Roundtable_Hold_SCADA_HMI.Source.Messages;
 using Roundtable_Hold_SCADA_HMI.Source.Models;
+using Roundtable_Hold_SCADA_HMI.Source.Persistence;
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System;
 using System.Drawing;
+using System.Reflection;
+using System.Text;
 using System.Windows.Forms;
 
 namespace Roundtable_Hold_SCADA_HMI
@@ -100,6 +105,26 @@ namespace Roundtable_Hold_SCADA_HMI
         // =========================================================
 
         private readonly IMessageBus _messageBus;
+        private readonly SQLiteEventRepository _eventRepository;
+        private readonly Stopwatch _applicationUptime = Stopwatch.StartNew();
+        private readonly ConcurrentQueue<DateTime> _recentMessageTimes = new();
+        private readonly ConcurrentQueue<DateTime> _recentTelemetryTimes = new();
+        private readonly ConcurrentQueue<DateTime> _recentAlarmTimes = new();
+        private long _messagesProcessed;
+        private long _telemetryMessagesReceived;
+        private long _alarmMessagesReceived;
+        private long _commandMessagesReceived;
+        private System.Windows.Forms.Timer? _diagnosticsTimer;
+        private System.Windows.Forms.Timer? _overviewActivityTimer;
+        private DateTime _lastDiagnosticsChartSample = DateTime.MinValue;
+        private DateTime _lastDiagnosticsDatabaseRefresh = DateTime.MinValue;
+        private bool _diagnosticsDatabaseRefreshInProgress;
+        private bool _overviewRefreshInProgress;
+        private ListView? _overviewRecentEventsList;
+        private ListView? _overviewRecentAlarmsList;
+        private Button? _eventHistoryNavigationButton;
+        private EventHistoryPageControls? _eventHistoryPage;
+        private DiagnosticsPageControls? _diagnosticsPage;
 
         // Active subscriptions.
         private readonly List<IDisposable> _subscriptions =
@@ -133,11 +158,15 @@ namespace Roundtable_Hold_SCADA_HMI
         // =========================================================
 
         public DashboardForm(
-    IMessageBus messageBus)
+            IMessageBus messageBus,
+            SQLiteEventRepository eventRepository)
         {
             InitializeComponent();
 
-            _messageBus = messageBus;
+            _messageBus = messageBus ??
+                throw new ArgumentNullException(nameof(messageBus));
+            _eventRepository = eventRepository ??
+                throw new ArgumentNullException(nameof(eventRepository));
 
             ConfigureWindow();
 
@@ -366,6 +395,7 @@ namespace Roundtable_Hold_SCADA_HMI
                     "☷   Event History",
                     EventHistoryButton_Click
                 );
+            _eventHistoryNavigationButton = eventHistoryButton;
 
             Button systemButton =
                 CreateNavigationButton(
@@ -585,6 +615,10 @@ namespace Roundtable_Hold_SCADA_HMI
             overviewLayout.Controls.Add(activeAlarmsPanel, 1, 1);
 
             _pageBodyPanel.Controls.Add(overviewLayout);
+            _ = RefreshOverviewActivityAsync();
+            _overviewActivityTimer = new System.Windows.Forms.Timer { Interval = 5000 };
+            _overviewActivityTimer.Tick += async (_, _) => await RefreshOverviewActivityAsync();
+            _overviewActivityTimer.Start();
         }
 
         // ========================================================
@@ -974,18 +1008,28 @@ namespace Roundtable_Hold_SCADA_HMI
                     HandleTelemetryUpdated
                 );
 
+            _subscriptions.Add(telemetrySubscription);
             _subscriptions.Add(
-                telemetrySubscription
-            );
+                _messageBus.Subscribe<AlarmRaisedMessage>(HandleAlarmRaised));
+            _subscriptions.Add(
+                _messageBus.Subscribe<DeviceCommandMessage>(HandleDeviceCommand));
+            _subscriptions.Add(
+                _messageBus.Subscribe<CommandResultMessage>(HandleCommandResult));
         }
 
         private void HandleTelemetryUpdated(
-      TelemetryUpdatedMessage message)
+            TelemetryUpdatedMessage message)
         {
+            Interlocked.Increment(ref _messagesProcessed);
+            Interlocked.Increment(ref _telemetryMessagesReceived);
+            AddRecentTimestamp(_recentMessageTimes);
+            AddRecentTimestamp(_recentTelemetryTimes);
+            _eventRepository.QueueTelemetry(message.Telemetry);
+
             if (InvokeRequired)
             {
                 BeginInvoke(
-                    () => HandleTelemetryUpdated(
+                    () => UpdateTelemetryUi(
                         message
                     )
                 );
@@ -993,6 +1037,11 @@ namespace Roundtable_Hold_SCADA_HMI
                 return;
             }
 
+            UpdateTelemetryUi(message);
+        }
+
+        private void UpdateTelemetryUi(TelemetryUpdatedMessage message)
+        {
             _latestTelemetry[message.Telemetry.DeviceId] = message.Telemetry;
             RecordTelemetrySamples(message.Telemetry);
             UpdateOverallSystemStatus();
@@ -1003,6 +1052,53 @@ namespace Roundtable_Hold_SCADA_HMI
             {
                 UpdateRoomPage(page, message.Telemetry);
             }
+        }
+
+        private void HandleAlarmRaised(AlarmRaisedMessage message)
+        {
+            Interlocked.Increment(ref _messagesProcessed);
+            Interlocked.Increment(ref _alarmMessagesReceived);
+            AddRecentTimestamp(_recentMessageTimes);
+            AddRecentTimestamp(_recentAlarmTimes);
+            _eventRepository.QueueAlarm(message);
+        }
+
+        private void HandleDeviceCommand(DeviceCommandMessage message)
+        {
+            Interlocked.Increment(ref _messagesProcessed);
+            Interlocked.Increment(ref _commandMessagesReceived);
+            AddRecentTimestamp(_recentMessageTimes);
+            _eventRepository.QueueCommand(message);
+        }
+
+        private void HandleCommandResult(CommandResultMessage message)
+        {
+            Interlocked.Increment(ref _messagesProcessed);
+            Interlocked.Increment(ref _commandMessagesReceived);
+            AddRecentTimestamp(_recentMessageTimes);
+            _eventRepository.QueueCommandResult(message);
+        }
+
+        private static void AddRecentTimestamp(ConcurrentQueue<DateTime> timestamps)
+        {
+            DateTime now = DateTime.UtcNow;
+            timestamps.Enqueue(now);
+            DateTime cutoff = now.AddMinutes(-1);
+            while (timestamps.TryPeek(out DateTime oldest) && oldest < cutoff)
+            {
+                timestamps.TryDequeue(out _);
+            }
+        }
+
+        private static int CountRecentTimestamps(ConcurrentQueue<DateTime> timestamps)
+        {
+            DateTime cutoff = DateTime.UtcNow.AddMinutes(-1);
+            while (timestamps.TryPeek(out DateTime oldest) && oldest < cutoff)
+            {
+                timestamps.TryDequeue(out _);
+            }
+
+            return timestamps.Count;
         }
 
         private void UpdateOverallSystemStatus()
@@ -1067,6 +1163,17 @@ namespace Roundtable_Hold_SCADA_HMI
         private void ClearPageBody()
         {
             _roomPages.Clear();
+            _eventHistoryPage = null;
+            _diagnosticsPage = null;
+            _overviewRecentEventsList = null;
+            _overviewRecentAlarmsList = null;
+            _overviewActivityTimer?.Stop();
+            _overviewActivityTimer?.Dispose();
+            _overviewActivityTimer = null;
+            _overviewRefreshInProgress = false;
+            _diagnosticsTimer?.Stop();
+            _diagnosticsTimer?.Dispose();
+            _diagnosticsTimer = null;
             while (_pageBodyPanel.Controls.Count > 0)
             {
                 Control oldPage = _pageBodyPanel.Controls[0];
@@ -1561,121 +1668,844 @@ namespace Roundtable_Hold_SCADA_HMI
                 _ => Color.Gray
             };
 
-        private void ShowPhaseFourPlaceholder(
-            string title,
-            string description,
-            string phaseNote,
-            params (string Title, string Description)[] plannedFeatures)
+        private void ShowEventHistoryPage()
         {
             _activeRoomPageId = null;
-            ChangePageHeading(title, description);
+            ChangePageHeading(
+                "Event History",
+                "Search, filter, and export persisted telemetry, alarm, and command records.");
             ClearPageBody();
 
-            TableLayoutPanel placeholderLayout = new()
+            TableLayoutPanel layout = new()
             {
                 Dock = DockStyle.Fill,
                 BackColor = _backgroundColor,
-                Padding = new Padding(18),
+                Padding = new Padding(12),
                 ColumnCount = 1,
-                RowCount = 3
+                RowCount = 2
             };
-            placeholderLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 188F));
-            placeholderLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52F));
-            placeholderLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 126F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
-            Panel hero = new()
+            Panel filters = new()
             {
-                Dock = DockStyle.Top,
-                Height = 188,
+                Dock = DockStyle.Fill,
                 BackColor = Color.FromArgb(18, 39, 49),
-                Padding = new Padding(28)
+                Padding = new Padding(12)
             };
-            Label phase = new()
+            DateTimePicker fromDate = new()
             {
-                AutoSize = true,
-                Text = "PHASE 4  /  PLANNED",
-                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
-                ForeColor = _goldColor,
-                Location = new Point(28, 24)
+                Format = DateTimePickerFormat.Custom,
+                CustomFormat = "yyyy-MM-dd",
+                ShowCheckBox = true,
+                Checked = false,
+                Value = DateTime.Today,
+                Width = 145,
+                Location = new Point(58, 12)
             };
-            Label heroTitle = new()
+            DateTimePicker toDate = new()
             {
-                AutoSize = true,
-                Text = title,
-                Font = new Font("Georgia", 23F, FontStyle.Bold),
+                Format = DateTimePickerFormat.Custom,
+                CustomFormat = "yyyy-MM-dd",
+                ShowCheckBox = true,
+                Checked = false,
+                Value = DateTime.Today,
+                Width = 145,
+                Location = new Point(260, 12)
+            };
+            ComboBox eventType = CreateHistoryCombo(
+                ["All", "Telemetry", "Alarm", "Command"],
+                new Point(68, 48),
+                150);
+            ComboBox sourceDevice = CreateHistoryCombo(
+                ["All devices", ForgeDeviceId, ChamberDeviceId, LibraryDeviceId, GrandHallDeviceId],
+                new Point(300, 48),
+                180);
+            TextBox search = new()
+            {
+                Width = 240,
+                PlaceholderText = "Search source, status, or message",
+                Location = new Point(58, 84),
+                BackColor = Color.FromArgb(10, 25, 33),
                 ForeColor = _primaryTextColor,
-                Location = new Point(28, 54)
+                BorderStyle = BorderStyle.FixedSingle
             };
-            Label heroDescription = new()
+            Button refresh = CreateActionButton("Refresh", new Point(315, 82));
+            Button export = CreateActionButton("Export CSV", new Point(420, 82));
+            Label status = new()
             {
                 AutoSize = false,
-                Text = phaseNote,
-                Font = new Font("Segoe UI", 10F),
+                Text = "Loading event records...",
                 ForeColor = _secondaryTextColor,
-                Location = new Point(30, 101),
-                Width = 700,
-                Height = 54
-            };
-            hero.Controls.Add(phase);
-            hero.Controls.Add(heroTitle);
-            hero.Controls.Add(heroDescription);
-
-            Label sectionTitle = new()
-            {
-                Text = "PLANNED CAPABILITIES",
-                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
-                ForeColor = _goldColor,
                 TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(8, 0, 0, 0),
-                Dock = DockStyle.Fill
+                Location = new Point(530, 82),
+                Size = new Size(280, 28),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
-            FlowLayoutPanel features = new()
+
+            AddHistoryFilterLabel(filters, "FROM", new Point(12, 14), 40);
+            AddHistoryFilterLabel(filters, "TO", new Point(220, 14), 32);
+            AddHistoryFilterLabel(filters, "EVENT", new Point(12, 50), 50);
+            AddHistoryFilterLabel(filters, "SOURCE", new Point(240, 50), 60);
+            AddHistoryFilterLabel(filters, "SEARCH", new Point(12, 88), 42);
+            filters.Controls.Add(fromDate);
+            filters.Controls.Add(toDate);
+            filters.Controls.Add(eventType);
+            filters.Controls.Add(sourceDevice);
+            filters.Controls.Add(search);
+            filters.Controls.Add(refresh);
+            filters.Controls.Add(export);
+            filters.Controls.Add(status);
+            filters.Resize += (_, _) =>
+            {
+                status.Width = Math.Max(120, filters.ClientSize.Width - status.Left - 12);
+            };
+
+            DataGridView grid = CreateEventHistoryGrid();
+            layout.Controls.Add(filters, 0, 0);
+            layout.Controls.Add(grid, 0, 1);
+            _pageBodyPanel.Controls.Add(layout);
+
+            EventHistoryPageControls page = new(
+                fromDate,
+                toDate,
+                eventType,
+                sourceDevice,
+                search,
+                status,
+                grid);
+            _eventHistoryPage = page;
+
+            refresh.Click += async (_, _) => await RefreshEventHistoryAsync(page);
+            export.Click += async (_, _) => await ExportEventHistoryAsync(page);
+            _ = RefreshEventHistoryAsync(page);
+        }
+
+        private static ComboBox CreateHistoryCombo(
+            string[] items,
+            Point location,
+            int width)
+        {
+            ComboBox combo = new()
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Location = location,
+                Width = width,
+                BackColor = Color.FromArgb(10, 25, 33),
+                ForeColor = Color.FromArgb(235, 239, 242),
+                FlatStyle = FlatStyle.Flat
+            };
+            combo.Items.AddRange(items);
+            combo.SelectedIndex = 0;
+            return combo;
+        }
+
+        private static void AddHistoryFilterLabel(
+            Control parent,
+            string text,
+            Point location,
+            int width)
+        {
+            parent.Controls.Add(new Label
+            {
+                AutoSize = false,
+                Text = text,
+                Location = location,
+                Size = new Size(width, 24),
+                TextAlign = ContentAlignment.MiddleLeft,
+                Font = new Font("Segoe UI", 8F, FontStyle.Bold),
+                ForeColor = Color.FromArgb(202, 166, 101)
+            });
+        }
+
+        private Button CreateActionButton(string text, Point location)
+        {
+            Button button = new()
+            {
+                Text = text,
+                Location = location,
+                Size = new Size(96, 30),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(66, 62, 49),
+                ForeColor = _primaryTextColor,
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            button.FlatAppearance.BorderColor = _goldColor;
+            button.FlatAppearance.BorderSize = 1;
+            return button;
+        }
+
+        private static DataGridView CreateEventHistoryGrid()
+        {
+            DataGridView grid = new()
+            {
+                Dock = DockStyle.Fill,
+                ReadOnly = true,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                AllowUserToResizeRows = false,
+                MultiSelect = false,
+                RowHeadersVisible = false,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                BackgroundColor = Color.FromArgb(10, 25, 33),
+                BorderStyle = BorderStyle.FixedSingle,
+                GridColor = Color.FromArgb(38, 58, 68),
+                EnableHeadersVisualStyles = false,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect
+            };
+            grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(18, 39, 49);
+            grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(202, 166, 101);
+            grid.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            grid.DefaultCellStyle.BackColor = Color.FromArgb(10, 25, 33);
+            grid.DefaultCellStyle.ForeColor = Color.FromArgb(220, 228, 233);
+            grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(52, 69, 76);
+            grid.DefaultCellStyle.SelectionForeColor = Color.White;
+            grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(15, 33, 42);
+
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "Timestamp",
+                HeaderText = "TIMESTAMP",
+                FillWeight = 22,
+                SortMode = DataGridViewColumnSortMode.Automatic,
+                DefaultCellStyle = { Format = "yyyy-MM-dd HH:mm:ss" }
+            });
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "Source",
+                HeaderText = "SOURCE",
+                FillWeight = 17
+            });
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "Type",
+                HeaderText = "TYPE",
+                FillWeight = 12
+            });
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "Status",
+                HeaderText = "STATUS",
+                FillWeight = 13
+            });
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "Message",
+                HeaderText = "MESSAGE",
+                FillWeight = 48
+            });
+            grid.CellFormatting += (_, e) =>
+            {
+                if (e.RowIndex < 0 || grid.Columns[e.ColumnIndex].Name != "Type")
+                {
+                    return;
+                }
+
+                e.CellStyle.ForeColor = e.Value?.ToString() switch
+                {
+                    "Telemetry" => Color.DeepSkyBlue,
+                    "Alarm" => Color.IndianRed,
+                    "Command" => Color.Goldenrod,
+                    _ => grid.DefaultCellStyle.ForeColor
+                };
+            };
+            return grid;
+        }
+
+        private EventHistoryFilter BuildEventHistoryFilter(
+            EventHistoryPageControls page,
+            int limit = 200)
+        {
+            DateTime? from = page.FromDate.Checked
+                ? page.FromDate.Value.Date
+                : null;
+            DateTime? toExclusive = page.ToDate.Checked
+                ? page.ToDate.Value.Date.AddDays(1)
+                : null;
+            string selectedDevice = page.SourceDevice.SelectedItem?.ToString() ?? "All devices";
+
+            return new EventHistoryFilter(
+                from,
+                toExclusive,
+                page.EventType.SelectedItem?.ToString() ?? "All",
+                selectedDevice == "All devices" ? string.Empty : selectedDevice,
+                page.Search.Text.Trim(),
+                limit);
+        }
+
+        private async Task RefreshEventHistoryAsync(EventHistoryPageControls page)
+        {
+            if (page.Grid.IsDisposed)
+            {
+                return;
+            }
+
+            page.Status.Text = "Querying event database...";
+            page.Status.ForeColor = _secondaryTextColor;
+            try
+            {
+                IReadOnlyList<EventHistoryRecord> records =
+                    await _eventRepository.GetEventsAsync(BuildEventHistoryFilter(page));
+                if (page.Grid.IsDisposed)
+                {
+                    return;
+                }
+
+                page.Grid.Rows.Clear();
+                foreach (EventHistoryRecord record in records)
+                {
+                    page.Grid.Rows.Add(
+                        record.Timestamp,
+                        record.Source,
+                        record.Type,
+                        record.Status,
+                        record.Message);
+                }
+
+                page.Status.Text = $"Showing {records.Count} newest matching record(s).";
+            }
+            catch (Exception exception) when (IsDatabaseOperationError(exception))
+            {
+                if (page.Status.IsDisposed)
+                {
+                    return;
+                }
+
+                page.Status.Text = $"Database unavailable: {exception.Message}";
+                page.Status.ForeColor = Color.IndianRed;
+            }
+        }
+
+        private async Task ExportEventHistoryAsync(EventHistoryPageControls page)
+        {
+            using SaveFileDialog dialog = new()
+            {
+                Filter = "CSV files (*.csv)|*.csv",
+                DefaultExt = "csv",
+                AddExtension = true,
+                FileName = $"roundtable-events-{DateTime.Now:yyyyMMdd-HHmmss}.csv"
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+            {
+                return;
+            }
+
+            try
+            {
+                IReadOnlyList<EventHistoryRecord> records =
+                    await _eventRepository.GetEventsAsync(
+                        BuildEventHistoryFilter(page, 100000));
+                StringBuilder csv = new();
+                csv.AppendLine("Timestamp,Source,Type,Status,Message");
+                foreach (EventHistoryRecord record in records)
+                {
+                    csv.Append(EscapeCsv(record.Timestamp.ToString(
+                        "yyyy-MM-dd HH:mm:ss",
+                        CultureInfo.InvariantCulture)));
+                    csv.Append(',');
+                    csv.Append(EscapeCsv(record.Source));
+                    csv.Append(',');
+                    csv.Append(EscapeCsv(record.Type));
+                    csv.Append(',');
+                    csv.Append(EscapeCsv(record.Status));
+                    csv.Append(',');
+                    csv.AppendLine(EscapeCsv(record.Message));
+                }
+
+                await File.WriteAllTextAsync(
+                    dialog.FileName,
+                    csv.ToString(),
+                    Encoding.UTF8);
+                if (!page.Status.IsDisposed)
+                {
+                    page.Status.Text = $"Exported {records.Count} event record(s).";
+                    page.Status.ForeColor = Color.MediumSeaGreen;
+                }
+            }
+            catch (Exception exception) when (
+                IsDatabaseOperationError(exception) ||
+                exception is IOException or UnauthorizedAccessException)
+            {
+                if (!page.Status.IsDisposed)
+                {
+                    page.Status.Text = $"Export failed: {exception.Message}";
+                    page.Status.ForeColor = Color.IndianRed;
+                }
+            }
+        }
+
+        private static string EscapeCsv(string value) =>
+            $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+
+        private static bool IsDatabaseOperationError(Exception exception) =>
+            exception is Microsoft.Data.Sqlite.SqliteException or IOException or
+                UnauthorizedAccessException or System.Security.SecurityException;
+
+        private void ShowSystemDiagnosticsPage()
+        {
+            _activeRoomPageId = null;
+            ChangePageHeading(
+                "System Diagnostics",
+                "Application, message bus, module, and SQLite health at a glance.");
+            ClearPageBody();
+
+            TableLayoutPanel layout = new()
+            {
+                Dock = DockStyle.Top,
+                Height = 674,
+                BackColor = _backgroundColor,
+                Padding = new Padding(12),
+                ColumnCount = 2,
+                RowCount = 3
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 175F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 225F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 250F));
+
+            Panel applicationCard = CreateDiagnosticsCard("APPLICATION STATUS");
+            Label version = AddDiagnosticsValueRow(applicationCard, "Version", 42);
+            Label buildDate = AddDiagnosticsValueRow(applicationCard, "Build date", 66);
+            Label uptime = AddDiagnosticsValueRow(applicationCard, "System uptime", 90);
+            Label currentTime = AddDiagnosticsValueRow(applicationCard, "Current time", 114);
+
+            Panel busCard = CreateDiagnosticsCard("MESSAGE BUS MONITOR");
+            Label busStatus = AddDiagnosticsValueRow(busCard, "Bus status", 42);
+            Label processed = AddDiagnosticsValueRow(busCard, "Messages processed", 66);
+            Label telemetry = AddDiagnosticsValueRow(busCard, "Telemetry received", 90);
+            Label alarms = AddDiagnosticsValueRow(busCard, "Alarms received", 114);
+            Label commands = AddDiagnosticsValueRow(busCard, "Commands received", 138);
+
+            Panel modulesCard = CreateDiagnosticsCard("MODULE STATUS");
+            TableLayoutPanel modulesGrid = new()
+            {
+                Location = new Point(12, 42),
+                Size = new Size(400, 174),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                ColumnCount = 3,
+                RowCount = 5,
+                BackColor = Color.Transparent
+            };
+            modulesGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 35F));
+            modulesGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+            modulesGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40F));
+            modulesGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26F));
+            for (int row = 1; row < 5; row++)
+            {
+                modulesGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 25F));
+            }
+
+            AddModuleGridLabel(modulesGrid, "ROOM", 0, 0, true);
+            AddModuleGridLabel(modulesGrid, "STATUS", 1, 0, true);
+            AddModuleGridLabel(modulesGrid, "LAST TELEMETRY", 2, 0, true);
+
+            Dictionary<string, (Label Status, Label LastTelemetry)> moduleRows =
+                new(StringComparer.Ordinal);
+            (string DeviceId, string Name)[] modules =
+            [
+                (ForgeDeviceId, "Forge"),
+                (ChamberDeviceId, "Fia's Chamber"),
+                (LibraryDeviceId, "Library"),
+                (GrandHallDeviceId, "Grand Hall")
+            ];
+            for (int index = 0; index < modules.Length; index++)
+            {
+                int row = index + 1;
+                AddModuleGridLabel(modulesGrid, modules[index].Name, 0, row);
+                Label moduleStatus = AddModuleGridLabel(modulesGrid, "Disconnected", 1, row);
+                Label lastTelemetry = AddModuleGridLabel(modulesGrid, "No telemetry yet", 2, row);
+                moduleRows[modules[index].DeviceId] = (moduleStatus, lastTelemetry);
+            }
+            modulesCard.Controls.Add(modulesGrid);
+            modulesCard.Resize += (_, _) =>
+            {
+                modulesGrid.SetBounds(
+                    12,
+                    42,
+                    Math.Max(0, modulesCard.ClientSize.Width - 24),
+                    Math.Max(0, modulesCard.ClientSize.Height - 54));
+            };
+
+            Panel databaseCard = CreateDiagnosticsCard("SQLITE DATABASE");
+            Label databaseStatus = AddDiagnosticsValueRow(databaseCard, "Status", 42);
+            Label databasePath = AddDiagnosticsValueRow(databaseCard, "File", 66);
+            Label databaseSize = AddDiagnosticsValueRow(databaseCard, "Database size", 90);
+            Label databaseTotal = AddDiagnosticsValueRow(databaseCard, "Total records", 114);
+            Label databaseTelemetry = AddDiagnosticsValueRow(databaseCard, "Telemetry records", 138);
+            Label databaseAlarms = AddDiagnosticsValueRow(databaseCard, "Alarm records", 162);
+            Label databaseCommands = AddDiagnosticsValueRow(databaseCard, "Command records", 186);
+
+            Panel chartsCard = CreateDiagnosticsCard("EVENT ACTIVITY  /  PER MINUTE");
+            TableLayoutPanel chartsGrid = new()
+            {
+                Location = new Point(10, 39),
+                Size = new Size(800, 205),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                ColumnCount = 3,
+                RowCount = 1,
+                BackColor = Color.Transparent
+            };
+            for (int column = 0; column < 3; column++)
+            {
+                chartsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / 3F));
+            }
+
+            Dictionary<string, TelemetryTrendChart> activityCharts =
+                new(StringComparer.Ordinal);
+            Dictionary<string, List<TelemetryTrendSample>> activitySamples =
+                new(StringComparer.Ordinal);
+            AddActivityChart(
+                chartsGrid,
+                activityCharts,
+                activitySamples,
+                "Events per minute",
+                "events/min",
+                Color.Goldenrod,
+                0);
+            AddActivityChart(
+                chartsGrid,
+                activityCharts,
+                activitySamples,
+                "Telemetry volume",
+                "events/min",
+                Color.DeepSkyBlue,
+                1);
+            AddActivityChart(
+                chartsGrid,
+                activityCharts,
+                activitySamples,
+                "Alarm frequency",
+                "events/min",
+                Color.IndianRed,
+                2);
+            chartsCard.Controls.Add(chartsGrid);
+            chartsCard.Resize += (_, _) =>
+            {
+                chartsGrid.SetBounds(
+                    10,
+                    39,
+                    Math.Max(0, chartsCard.ClientSize.Width - 20),
+                    Math.Max(0, chartsCard.ClientSize.Height - 49));
+            };
+
+            layout.Controls.Add(applicationCard, 0, 0);
+            layout.Controls.Add(busCard, 1, 0);
+            layout.Controls.Add(modulesCard, 0, 1);
+            layout.Controls.Add(databaseCard, 1, 1);
+            layout.Controls.Add(chartsCard, 0, 2);
+            layout.SetColumnSpan(chartsCard, 2);
+            Panel viewport = new()
             {
                 Dock = DockStyle.Fill,
                 AutoScroll = true,
-                WrapContents = true,
-                BackColor = Color.Transparent
+                BackColor = _backgroundColor
             };
+            viewport.Controls.Add(layout);
+            _pageBodyPanel.Controls.Add(viewport);
 
-            foreach ((string featureTitle, string featureDescription) in plannedFeatures)
+            DiagnosticsPageControls page = new(
+                version,
+                buildDate,
+                uptime,
+                currentTime,
+                busStatus,
+                processed,
+                telemetry,
+                alarms,
+                commands,
+                moduleRows,
+                databaseStatus,
+                databasePath,
+                databaseSize,
+                databaseTotal,
+                databaseTelemetry,
+                databaseAlarms,
+                databaseCommands,
+                activityCharts,
+                activitySamples);
+            _diagnosticsPage = page;
+            _lastDiagnosticsChartSample = DateTime.MinValue;
+            _lastDiagnosticsDatabaseRefresh = DateTime.MinValue;
+            _diagnosticsDatabaseRefreshInProgress = false;
+
+            _ = UpdateDiagnosticsPageAsync(page);
+            _diagnosticsTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+            _diagnosticsTimer.Tick += async (_, _) => await UpdateDiagnosticsPageAsync(page);
+            _diagnosticsTimer.Start();
+        }
+
+        private Panel CreateDiagnosticsCard(string title)
+        {
+            Panel card = new()
             {
-                Panel feature = new()
-                {
-                    Width = 285,
-                    Height = 112,
-                    Margin = new Padding(6),
-                    BackColor = Color.FromArgb(15, 33, 42),
-                    BorderStyle = BorderStyle.FixedSingle
-                };
-                Label featureHeading = new()
-                {
-                    AutoSize = false,
-                    Text = featureTitle,
-                    Font = new Font("Segoe UI", 10F, FontStyle.Bold),
-                    ForeColor = _primaryTextColor,
-                    Location = new Point(16, 15),
-                    Width = 250,
-                    Height = 24
-                };
-                Label featureBody = new()
-                {
-                    AutoSize = false,
-                    Text = featureDescription,
-                    Font = new Font("Segoe UI", 9F),
-                    ForeColor = _secondaryTextColor,
-                    Location = new Point(16, 45),
-                    Width = 250,
-                    Height = 54
-                };
-                feature.Controls.Add(featureHeading);
-                feature.Controls.Add(featureBody);
-                features.Controls.Add(feature);
+                Dock = DockStyle.Fill,
+                Margin = new Padding(6),
+                BackColor = Color.FromArgb(18, 39, 49),
+                BorderStyle = BorderStyle.FixedSingle
+            };
+            Label heading = new()
+            {
+                AutoSize = false,
+                Text = title,
+                Location = new Point(12, 10),
+                Size = new Size(400, 23),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                ForeColor = _goldColor
+            };
+            card.Controls.Add(heading);
+            card.Resize += (_, _) =>
+            {
+                heading.SetBounds(
+                    12,
+                    10,
+                    Math.Max(0, card.ClientSize.Width - 24),
+                    23);
+            };
+            return card;
+        }
+
+        private Label AddDiagnosticsValueRow(
+            Panel parent,
+            string caption,
+            int top)
+        {
+            parent.Controls.Add(new Label
+            {
+                AutoSize = false,
+                Text = caption,
+                Location = new Point(14, top),
+                Size = new Size(132, 20),
+                Font = new Font("Segoe UI", 8.5F),
+                ForeColor = _secondaryTextColor
+            });
+
+            Label value = new()
+            {
+                AutoSize = false,
+                Text = "—",
+                Location = new Point(150, top),
+                Size = new Size(260, 20),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+                ForeColor = _primaryTextColor,
+                AutoEllipsis = true
+            };
+            parent.Controls.Add(value);
+            parent.Resize += (_, _) =>
+            {
+                value.Width = Math.Max(100, parent.ClientSize.Width - value.Left - 12);
+            };
+            return value;
+        }
+
+        private Label AddModuleGridLabel(
+            TableLayoutPanel grid,
+            string text,
+            int column,
+            int row,
+            bool isHeader = false)
+        {
+            Label label = new()
+            {
+                Dock = DockStyle.Fill,
+                Text = text,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Font = new Font(
+                    "Segoe UI",
+                    isHeader ? 7.5F : 8.5F,
+                    isHeader ? FontStyle.Bold : FontStyle.Regular),
+                ForeColor = isHeader ? _goldColor : _primaryTextColor,
+                AutoEllipsis = true,
+                Padding = new Padding(4, 0, 4, 0)
+            };
+            grid.Controls.Add(label, column, row);
+            return label;
+        }
+
+        private static void AddActivityChart(
+            TableLayoutPanel grid,
+            Dictionary<string, TelemetryTrendChart> charts,
+            Dictionary<string, List<TelemetryTrendSample>> samples,
+            string name,
+            string unit,
+            Color color,
+            int column)
+        {
+            TelemetryTrendChart chart = new(name, unit, color)
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(4)
+            };
+            charts.Add(name, chart);
+            samples.Add(name, new List<TelemetryTrendSample>(60));
+            grid.Controls.Add(chart, column, 0);
+        }
+
+        private async Task UpdateDiagnosticsPageAsync(DiagnosticsPageControls page)
+        {
+            if (_diagnosticsPage != page || IsDisposed)
+            {
+                return;
             }
 
-            placeholderLayout.Controls.Add(hero, 0, 0);
-            placeholderLayout.Controls.Add(sectionTitle, 0, 1);
-            placeholderLayout.Controls.Add(features, 0, 2);
-            _pageBodyPanel.Controls.Add(placeholderLayout);
+            Assembly assembly = Assembly.GetEntryAssembly() ?? typeof(DashboardForm).Assembly;
+            string assemblyPath = assembly.Location;
+            page.Version.Text = assembly.GetName().Version?.ToString() ?? "Unknown";
+            page.BuildDate.Text = File.Exists(assemblyPath)
+                ? File.GetLastWriteTime(assemblyPath).ToString(
+                    "yyyy-MM-dd HH:mm:ss",
+                    CultureInfo.CurrentCulture)
+                : "Unavailable";
+            page.Uptime.Text = _applicationUptime.Elapsed.ToString(@"d\.hh\:mm\:ss");
+            page.CurrentTime.Text = DateTime.Now.ToString(
+                "yyyy-MM-dd HH:mm:ss",
+                CultureInfo.CurrentCulture);
+
+            page.BusStatus.Text = "ONLINE  /  RoundTableMessageBus";
+            page.BusStatus.ForeColor = Color.MediumSeaGreen;
+            page.MessagesProcessed.Text = Interlocked.Read(ref _messagesProcessed).ToString(
+                "N0",
+                CultureInfo.CurrentCulture);
+            page.TelemetryMessages.Text = Interlocked.Read(ref _telemetryMessagesReceived).ToString(
+                "N0",
+                CultureInfo.CurrentCulture);
+            page.AlarmMessages.Text = Interlocked.Read(ref _alarmMessagesReceived).ToString(
+                "N0",
+                CultureInfo.CurrentCulture);
+            page.CommandMessages.Text = Interlocked.Read(ref _commandMessagesReceived).ToString(
+                "N0",
+                CultureInfo.CurrentCulture);
+
+            DateTime now = DateTime.Now;
+            foreach ((string deviceId, (Label moduleStatus, Label lastTelemetry)) in page.Modules)
+            {
+                if (!_latestTelemetry.TryGetValue(deviceId, out DeviceTelemetry? latest))
+                {
+                    moduleStatus.Text = "Disconnected";
+                    moduleStatus.ForeColor = Color.Gray;
+                    lastTelemetry.Text = "No telemetry yet";
+                    continue;
+                }
+
+                DateTime timestamp = latest.Timestamp.ToLocalTime();
+                lastTelemetry.Text = timestamp.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture);
+                TimeSpan age = now - timestamp;
+                if (age > TimeSpan.FromSeconds(10))
+                {
+                    moduleStatus.Text = "Disconnected";
+                    moduleStatus.ForeColor = Color.Gray;
+                }
+                else if (latest.Status == DeviceStatus.Offline)
+                {
+                    moduleStatus.Text = "Faulted";
+                    moduleStatus.ForeColor = Color.IndianRed;
+                }
+                else
+                {
+                    moduleStatus.Text = "Connected";
+                    moduleStatus.ForeColor = Color.MediumSeaGreen;
+                }
+            }
+
+            if (!_eventRepository.IsOnline)
+            {
+                page.DatabaseStatus.Text =
+                    $"OFFLINE  /  retrying ({_eventRepository.PendingEventCount:N0} queued)";
+                page.DatabaseStatus.ForeColor = Color.IndianRed;
+                if (!string.IsNullOrWhiteSpace(_eventRepository.LastError))
+                {
+                    page.DatabaseStatus.AccessibleDescription = _eventRepository.LastError;
+                }
+            }
+            else
+            {
+                page.DatabaseStatus.Text = "ONLINE";
+                page.DatabaseStatus.ForeColor = Color.MediumSeaGreen;
+            }
+            page.DatabasePath.Text = _eventRepository.DatabaseFilePath;
+
+            if (now - _lastDiagnosticsChartSample >= TimeSpan.FromSeconds(5))
+            {
+                _lastDiagnosticsChartSample = now;
+                DateTime sampleTime = DateTime.UtcNow;
+                UpdateActivityChart(page, "Events per minute", CountRecentTimestamps(_recentMessageTimes), sampleTime);
+                UpdateActivityChart(page, "Telemetry volume", CountRecentTimestamps(_recentTelemetryTimes), sampleTime);
+                UpdateActivityChart(page, "Alarm frequency", CountRecentTimestamps(_recentAlarmTimes), sampleTime);
+            }
+
+            if (now - _lastDiagnosticsDatabaseRefresh >= TimeSpan.FromSeconds(5) &&
+                !_diagnosticsDatabaseRefreshInProgress)
+            {
+                _lastDiagnosticsDatabaseRefresh = now;
+                _diagnosticsDatabaseRefreshInProgress = true;
+                try
+                {
+                    DatabaseStatistics statistics =
+                        await _eventRepository.GetStatisticsAsync();
+                    if (_diagnosticsPage != page || IsDisposed)
+                    {
+                        return;
+                    }
+
+                    page.DatabaseStatus.Text = "ONLINE";
+                    page.DatabaseStatus.ForeColor = Color.MediumSeaGreen;
+                    page.DatabasePath.Text = statistics.FilePath;
+                    page.DatabaseSize.Text = FormatFileSize(statistics.FileSizeBytes);
+                    page.DatabaseTotal.Text = statistics.TotalRecordCount.ToString("N0", CultureInfo.CurrentCulture);
+                    page.DatabaseTelemetry.Text = statistics.TelemetryRecordCount.ToString("N0", CultureInfo.CurrentCulture);
+                    page.DatabaseAlarms.Text = statistics.AlarmRecordCount.ToString("N0", CultureInfo.CurrentCulture);
+                    page.DatabaseCommands.Text = statistics.CommandRecordCount.ToString("N0", CultureInfo.CurrentCulture);
+                }
+                catch (Exception exception) when (IsDatabaseOperationError(exception))
+                {
+                    if (_diagnosticsPage != page || IsDisposed)
+                    {
+                        return;
+                    }
+
+                    page.DatabaseStatus.Text =
+                        $"OFFLINE  /  retrying ({_eventRepository.PendingEventCount:N0} queued)";
+                    page.DatabaseStatus.ForeColor = Color.IndianRed;
+                    page.DatabaseStatus.AccessibleDescription = exception.Message;
+                }
+                finally
+                {
+                    _diagnosticsDatabaseRefreshInProgress = false;
+                }
+            }
+        }
+
+        private static void UpdateActivityChart(
+            DiagnosticsPageControls page,
+            string name,
+            int value,
+            DateTime timestamp)
+        {
+            List<TelemetryTrendSample> samples = page.ActivitySamples[name];
+            samples.Add(new TelemetryTrendSample(timestamp, value));
+            if (samples.Count > 60)
+            {
+                samples.RemoveAt(0);
+            }
+
+            page.ActivityCharts[name].UpdateSeries(name, "events/min", samples);
+        }
+
+        private static string FormatFileSize(long bytes)
+        {
+            string[] units = ["B", "KB", "MB", "GB", "TB"];
+            double size = bytes;
+            int unit = 0;
+            while (size >= 1024 && unit < units.Length - 1)
+            {
+                size /= 1024;
+                unit++;
+            }
+
+            return $"{size:0.##} {units[unit]}";
         }
 
         // Updates the heading above the page body.
@@ -1892,48 +2722,168 @@ namespace Roundtable_Hold_SCADA_HMI
             Panel outerPanel = CreateDashboardSection();
 
             Label title = CreateSectionTitle("Recent Events");
-
-            Label headings = new Label
-            {
-                Text = "Time              Source                   Type                    Message",
-                ForeColor = _secondaryTextColor,
-                Font = new Font(
-                    "Segoe UI",
-                    9F,
-                    FontStyle.Bold
-                ),
-                AutoSize = true,
-                Location = new Point(18, 52)
-            };
-
-            Label emptyMessage = new Label
-            {
-                AutoSize = true,
-                Text = "No events have been recorded.",
-                ForeColor = Color.Gray,
-                Font = new Font(
-                    "Segoe UI",
-                    11F,
-                    FontStyle.Italic
-                )
-            };
+            ListView eventsList = CreateOverviewEventList();
+            _overviewRecentEventsList = eventsList;
 
             outerPanel.Controls.Add(title);
-            outerPanel.Controls.Add(headings);
-            outerPanel.Controls.Add(emptyMessage);
-
+            outerPanel.Controls.Add(eventsList);
             outerPanel.Resize += (_, _) =>
             {
-                emptyMessage.Left =
-                    (outerPanel.ClientSize.Width -
-                     emptyMessage.Width) / 2;
-
-                emptyMessage.Top =
-                    (outerPanel.ClientSize.Height -
-                     emptyMessage.Height) / 2;
+                eventsList.SetBounds(
+                    12,
+                    48,
+                    Math.Max(0, outerPanel.ClientSize.Width - 24),
+                    Math.Max(0, outerPanel.ClientSize.Height - 60));
+                ResizeOverviewEventColumns(eventsList);
             };
 
             return outerPanel;
+        }
+
+        private ListView CreateOverviewEventList()
+        {
+            ListView list = new()
+            {
+                View = View.Details,
+                FullRowSelect = true,
+                GridLines = true,
+                HeaderStyle = ColumnHeaderStyle.Nonclickable,
+                HideSelection = false,
+                BackColor = Color.FromArgb(10, 25, 33),
+                ForeColor = _primaryTextColor,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Segoe UI", 8F),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
+            };
+            list.Columns.Add("TIME", 72);
+            list.Columns.Add("SOURCE", 100);
+            list.Columns.Add("TYPE", 74);
+            list.Columns.Add("EVENT", 320);
+            list.Resize += (_, _) => ResizeOverviewEventColumns(list);
+            return list;
+        }
+
+        private static void ResizeOverviewEventColumns(ListView list)
+        {
+            if (list.Columns.Count != 4)
+            {
+                return;
+            }
+
+            list.Columns[0].Width = 72;
+            list.Columns[1].Width = Math.Min(110, Math.Max(80, list.ClientSize.Width / 5));
+            list.Columns[2].Width = 72;
+            list.Columns[3].Width = Math.Max(
+                80,
+                list.ClientSize.Width -
+                list.Columns[0].Width -
+                list.Columns[1].Width -
+                list.Columns[2].Width - 8);
+        }
+
+        private async Task RefreshOverviewActivityAsync()
+        {
+            if (_overviewRefreshInProgress ||
+                _overviewRecentEventsList is null ||
+                _overviewRecentAlarmsList is null)
+            {
+                return;
+            }
+
+            _overviewRefreshInProgress = true;
+            try
+            {
+                IReadOnlyList<EventHistoryRecord> recentEvents =
+                    await _eventRepository.GetEventsAsync(
+                        new EventHistoryFilter(null, null, "All", string.Empty, string.Empty, 5));
+                IReadOnlyList<EventHistoryRecord> recentAlarms =
+                    await _eventRepository.GetEventsAsync(
+                        new EventHistoryFilter(null, null, "Alarm", string.Empty, string.Empty, 5));
+
+                if (_overviewRecentEventsList is null ||
+                    _overviewRecentAlarmsList is null ||
+                    IsDisposed)
+                {
+                    return;
+                }
+
+                PopulateOverviewEventList(
+                    _overviewRecentEventsList,
+                    recentEvents,
+                    "No persisted events yet.");
+                PopulateOverviewEventList(
+                    _overviewRecentAlarmsList,
+                    recentAlarms,
+                    "No alarms recorded.");
+            }
+            catch (Exception exception) when (IsDatabaseOperationError(exception))
+            {
+                if (_overviewRecentEventsList is not null &&
+                    !_overviewRecentEventsList.IsDisposed)
+                {
+                    PopulateOverviewEventList(
+                        _overviewRecentEventsList,
+                        Array.Empty<EventHistoryRecord>(),
+                        $"Database warning: {exception.Message}");
+                }
+
+                if (_overviewRecentAlarmsList is not null &&
+                    !_overviewRecentAlarmsList.IsDisposed)
+                {
+                    PopulateOverviewEventList(
+                        _overviewRecentAlarmsList,
+                        Array.Empty<EventHistoryRecord>(),
+                        $"Database warning: {exception.Message}");
+                }
+            }
+            finally
+            {
+                _overviewRefreshInProgress = false;
+            }
+        }
+
+        private static void PopulateOverviewEventList(
+            ListView list,
+            IReadOnlyList<EventHistoryRecord> records,
+            string emptyMessage)
+        {
+            list.BeginUpdate();
+            try
+            {
+                list.Items.Clear();
+                if (records.Count == 0)
+                {
+                    ListViewItem emptyItem = new(emptyMessage);
+                    emptyItem.ForeColor = emptyMessage.StartsWith(
+                        "Database warning",
+                        StringComparison.Ordinal)
+                            ? Color.IndianRed
+                            : Color.Gray;
+                    list.Items.Add(emptyItem);
+                    return;
+                }
+
+                foreach (EventHistoryRecord record in records)
+                {
+                    ListViewItem item = new(
+                        record.Timestamp.ToString("HH:mm:ss", CultureInfo.CurrentCulture));
+                    item.SubItems.Add(record.Source);
+                    item.SubItems.Add(record.Type);
+                    item.SubItems.Add($"{record.Status}: {record.Message}");
+                    item.SubItems[2].ForeColor = record.Type switch
+                    {
+                        "Telemetry" => Color.DeepSkyBlue,
+                        "Alarm" => Color.IndianRed,
+                        "Command" => Color.Goldenrod,
+                        _ => list.ForeColor
+                    };
+                    list.Items.Add(item);
+                }
+            }
+            finally
+            {
+                list.EndUpdate();
+            }
         }
 
         // ========================================================
@@ -1944,23 +2894,13 @@ namespace Roundtable_Hold_SCADA_HMI
         {
             Panel outerPanel = CreateDashboardSection();
 
-            Label title = CreateSectionTitle("Active Alarms");
-
-            Label emptyMessage = new Label
-            {
-                AutoSize = true,
-                Text = "No active alarms.",
-                ForeColor = Color.Gray,
-                Font = new Font(
-                    "Segoe UI",
-                    11F,
-                    FontStyle.Italic
-                )
-            };
+            Label title = CreateSectionTitle("Recent Alarms");
+            ListView alarmsList = CreateOverviewEventList();
+            _overviewRecentAlarmsList = alarmsList;
 
             Button reportButton = new Button
             {
-                Text = "Generate System Report",
+                Text = "View Event History",
                 Height = 40,
                 Width = 190,
                 Anchor =
@@ -1978,18 +2918,24 @@ namespace Roundtable_Hold_SCADA_HMI
             reportButton.FlatAppearance.BorderSize = 1;
 
             outerPanel.Controls.Add(title);
-            outerPanel.Controls.Add(emptyMessage);
+            outerPanel.Controls.Add(alarmsList);
             outerPanel.Controls.Add(reportButton);
+            reportButton.Click += (_, _) =>
+            {
+                if (_eventHistoryNavigationButton is not null)
+                {
+                    EventHistoryButton_Click(_eventHistoryNavigationButton, EventArgs.Empty);
+                }
+            };
 
             outerPanel.Resize += (_, _) =>
             {
-                emptyMessage.Left =
-                    (outerPanel.ClientSize.Width -
-                     emptyMessage.Width) / 2;
-
-                emptyMessage.Top =
-                    (outerPanel.ClientSize.Height -
-                     emptyMessage.Height) / 2;
+                alarmsList.SetBounds(
+                    12,
+                    48,
+                    Math.Max(0, outerPanel.ClientSize.Width - 24),
+                    Math.Max(0, outerPanel.ClientSize.Height - reportButton.Height - 76));
+                ResizeOverviewEventColumns(alarmsList);
 
                 reportButton.Left = 18;
 
@@ -2130,15 +3076,7 @@ namespace Roundtable_Hold_SCADA_HMI
             EventArgs e)
         {
             SelectNavigationButton((Button)sender!);
-
-            ShowPhaseFourPlaceholder(
-                "Event History",
-                "Review telemetry, alarms and control actions.",
-                "This space is reserved for durable event and alarm review. Nothing is being recorded or persisted in this phase.",
-                ("Persistent event timeline", "Browse events and alarms after Phase 4 storage is implemented."),
-                ("Search and filters", "Narrow future records by device, severity and time range."),
-                ("Exportable reports", "Prepare a shareable history from persisted system activity.")
-            );
+            ShowEventHistoryPage();
         }
 
         private void SettingsButton_Click(
@@ -2146,15 +3084,7 @@ namespace Roundtable_Hold_SCADA_HMI
             EventArgs e)
         {
             SelectNavigationButton((Button)sender!);
-
-            ShowPhaseFourPlaceholder(
-                "System",
-                "Application configuration and operational preferences.",
-                "System configuration is planned for Phase 4. No settings are currently being saved or changed here.",
-                ("Device configuration", "Manage room identity, thresholds and connection details."),
-                ("Operator preferences", "Configure dashboard appearance and display options."),
-                ("Diagnostics", "Review application health and integration status.")
-            );
+            ShowSystemDiagnosticsPage();
         }
 
 
@@ -2166,6 +3096,12 @@ namespace Roundtable_Hold_SCADA_HMI
             object? sender,
             FormClosingEventArgs e)
         {
+            _overviewActivityTimer?.Stop();
+            _overviewActivityTimer?.Dispose();
+            _overviewActivityTimer = null;
+            _diagnosticsTimer?.Stop();
+            _diagnosticsTimer?.Dispose();
+            _diagnosticsTimer = null;
             foreach (IDisposable subscription in _subscriptions)
             {
                 subscription.Dispose();
@@ -2186,6 +3122,36 @@ namespace Roundtable_Hold_SCADA_HMI
             Label EmptyState,
             Dictionary<string, TelemetryTrendChart> TrendCharts);
 
+        private sealed record EventHistoryPageControls(
+            DateTimePicker FromDate,
+            DateTimePicker ToDate,
+            ComboBox EventType,
+            ComboBox SourceDevice,
+            TextBox Search,
+            Label Status,
+            DataGridView Grid);
+
+        private sealed record DiagnosticsPageControls(
+            Label Version,
+            Label BuildDate,
+            Label Uptime,
+            Label CurrentTime,
+            Label BusStatus,
+            Label MessagesProcessed,
+            Label TelemetryMessages,
+            Label AlarmMessages,
+            Label CommandMessages,
+            Dictionary<string, (Label Status, Label LastTelemetry)> Modules,
+            Label DatabaseStatus,
+            Label DatabasePath,
+            Label DatabaseSize,
+            Label DatabaseTotal,
+            Label DatabaseTelemetry,
+            Label DatabaseAlarms,
+            Label DatabaseCommands,
+            Dictionary<string, TelemetryTrendChart> ActivityCharts,
+            Dictionary<string, List<TelemetryTrendSample>> ActivitySamples);
+
         private sealed record RoomMapNodeControls(
             string DeviceId,
             Panel Node,
@@ -2198,17 +3164,22 @@ namespace Roundtable_Hold_SCADA_HMI
 
         private sealed class TelemetryTrendChart : Panel
         {
-            private static readonly Color ChartLineColor =
+            private static readonly Color DefaultChartLineColor =
                 Color.FromArgb(78, 201, 190);
 
+            private readonly Color _chartLineColor;
             private string _metricName;
             private string _unit;
             private TelemetryTrendSample[] _samples = Array.Empty<TelemetryTrendSample>();
 
-            public TelemetryTrendChart(string metricName, string unit)
+            public TelemetryTrendChart(
+                string metricName,
+                string unit,
+                Color? lineColor = null)
             {
                 _metricName = metricName;
                 _unit = unit;
+                _chartLineColor = lineColor ?? DefaultChartLineColor;
                 BackColor = Color.FromArgb(18, 39, 49);
                 AccessibleRole = AccessibleRole.Chart;
                 AccessibleName = $"{metricName} trend chart";
@@ -2241,9 +3212,9 @@ namespace Roundtable_Hold_SCADA_HMI
                 using Font valueFont = new("Segoe UI", 8F, FontStyle.Bold);
                 using SolidBrush titleBrush = new(Color.FromArgb(202, 166, 101));
                 using SolidBrush textBrush = new(Color.FromArgb(165, 180, 191));
-                using SolidBrush lineBrush = new(ChartLineColor);
+                using SolidBrush lineBrush = new(_chartLineColor);
                 using Pen gridPen = new(Color.FromArgb(47, 69, 78));
-                using Pen linePen = new(ChartLineColor, 2F);
+                using Pen linePen = new(_chartLineColor, 2F);
 
                 e.Graphics.DrawString(
                     _metricName.ToUpperInvariant(),
