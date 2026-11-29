@@ -1,0 +1,6 @@
+Timestamp,Occupancy,Temperature,Humidity,RecoveryProgress,Vitality,RecoveryStatus,AccessStatus
+10:00:00,2,22.0,50,10,55,InProgress,Closed
+10:00:05,2,22.2,52,25,62,InProgress,Closed
+10:00:10,3,24.5,60,40,70,InProgress,Closed
+10:00:15,5,27.0,68,61,74,InProgress,Restricted
+10:00:20,6,31.0,80,61,38,Interrupted,Locked
