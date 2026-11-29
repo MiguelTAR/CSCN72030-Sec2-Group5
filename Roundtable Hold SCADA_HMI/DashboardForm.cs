@@ -2795,7 +2795,7 @@ namespace Roundtable_Hold_SCADA_HMI
             {
                 IReadOnlyList<EventHistoryRecord> recentEvents =
                     await _eventRepository.GetEventsAsync(
-                        new EventHistoryFilter(null, null, "All", string.Empty, string.Empty, 5));
+                        new EventHistoryFilter(null, null, "All", string.Empty, string.Empty, 6));
                 IReadOnlyList<EventHistoryRecord> recentAlarms =
                     await _eventRepository.GetEventsAsync(
                         new EventHistoryFilter(null, null, "Alarm", string.Empty, string.Empty, 5));
