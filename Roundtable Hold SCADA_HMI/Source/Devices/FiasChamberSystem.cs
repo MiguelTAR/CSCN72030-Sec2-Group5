@@ -43,6 +43,60 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Devices      //curent namespac
 		public AccessStatus CurrentAccessStatus { get; private set; }
 			= AccessStatus.Closed;
 
+		private string[] _dataLines = Array.Empty<string>();
+		private int _nextRowIndex = 1; // Row 0 contains column names.
+		private string _summary = "Chamber monitoring has not started.";
+
+		public void Initialize()
+		{
+			Status = DeviceStatus.Offline;
+			_dataLines = Array.Empty<string>();
+			_nextRowIndex = 1;
+
+			string filePath = Path.Combine(
+				AppContext.BaseDirectory,
+				"Data",
+				"ChamberData.csv"
+			);
+
+			try
+			{
+				if (!File.Exists(filePath))
+				{
+					_summary = "Chamber data file is missing.";
+					return;
+				}
+
+				string[] lines = File.ReadAllLines(filePath);
+
+				if (lines.Length < 2)
+				{
+					_summary = "Chamber data file has no readings.";
+					return;
+				}
+
+				const string expectedHeader =
+					"Timestamp,Occupancy,Temperature,Humidity," +
+					"RecoveryProgress,Vitality,RecoveryStatus,AccessStatus";
+
+				if (lines[0].Trim() != expectedHeader)
+				{
+					_summary = "Chamber data file has incorrect column names.";
+					return;
+				}
+
+				_dataLines = lines;
+				_summary = "Data file loaded. Waiting for the first reading.";
+			}
+			catch (IOException ex)
+			{
+				_summary = $"Could not read chamber data: {ex.Message}";
+			}
+			catch (UnauthorizedAccessException)
+			{
+				_summary = "Permission denied when opening chamber data.";
+			}
+		}
 
 		public DeviceTelemetry GetTelemetry()
 		{
@@ -51,7 +105,7 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Devices      //curent namespac
 				DeviceId = this.DeviceId,
 				DeviceName = this.DeviceName,
 				Status = this.Status,
-				Summary = "Chamber monitoring has not started.",
+				Summary = "_summary",
 				Timestamp = System.DateTime.Now
 			};
 		}
