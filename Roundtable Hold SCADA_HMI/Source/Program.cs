@@ -30,7 +30,9 @@ namespace Roundtable_Hold_SCADA_HMI
                 "Data",
                 "LibraryData.csv");
 
-            devices.RegisterDevice(new ForgeSystem(bus));
+            // forge-original-test: run the original forge-system Forge code
+            // through a small adapter that connects it to the message bus.
+            devices.RegisterDevice(new ForgeBusAdapter(bus));
             devices.RegisterDevice(new ChamberModule(bus));
             devices.RegisterDevice(new GideonLibrarySystem(bus, libraryCsvPath));
             devices.RegisterDevice(new GrandHallModule(bus));

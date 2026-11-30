@@ -1,313 +1,249 @@
-using Roundtable_Hold_SCADA_HMI.Source.Communication;
+﻿using System;
+using System.Collections.Generic;
+using System.Text;
 using Roundtable_Hold_SCADA_HMI.Source.Interfaces;
-using Roundtable_Hold_SCADA_HMI.Source.Messages;
 using Roundtable_Hold_SCADA_HMI.Source.Models;
 
-namespace Roundtable_Hold_SCADA_HMI.Source.Forge;
 
-internal sealed class ForgeSystem : IDeviceModule
+namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 {
-    private readonly IMessageBus _messageBus;
-    private string[] _csvLines = Array.Empty<string>();
-    private int _currentRow = 1;
-    private bool _isMonitoring;
-    private bool _manualMode;
-    private bool _hasValidData;
-    private System.Threading.Timer? _timer;
-    private string _dataError = "Waiting for data";
-
-    public string DeviceId => "FORGE-001";
-    public string DeviceName => "Forge";
-    public DeviceStatus Status { get; private set; } = DeviceStatus.Offline;
-
-    public int Temperature { get; private set; }
-    public int? TargetTemperature { get; private set; }
-    public int FuelLevel { get; private set; }
-    public int EquipmentHealth { get; private set; }
-    public string ProductionStatus { get; private set; } = "stopped";
-
-    public ForgeConfiguration Config { get; } = new();
-    public ForgeAlarms Alarms { get; } = new();
-
-    private string _temperatureStatus = "Normal";
-    private string _fuelLevelStatus = "Normal";
-    private string _equipmentHealthStatus = "Normal";
-
-    public ForgeSystem(IMessageBus messageBus)
+    internal partial class ForgeSystem : IDeviceModule
     {
-        _messageBus = messageBus ??
-            throw new ArgumentNullException(nameof(messageBus));
-    }
+        // Unique ID for the forge, used by the dashboard to tell systems apart.
+        public string DeviceId { get; } = "FORGE-001";
 
-    public void Initialize()
-    {
-        StopMonitoring();
-        _manualMode = false;
-        _hasValidData = false;
-        _csvLines = Array.Empty<string>();
-        _currentRow = 1;
-        _dataError = "Forge CSV is unavailable";
+        // Name shown on the dashboard.
+        public string DeviceName { get; } = "Forge";
 
-        string path = Path.Combine(
-            AppContext.BaseDirectory,
-            "Source",
-            "Forge",
-            "ForgeData.csv");
+        // Overall forge condition: Offline, Normal, Warning or Critical.
+        // Starts Offline because no data has been read yet.
+        // Only the forge can change it (private set); others can only read it.
+        public DeviceStatus Status { get; private set; } = DeviceStatus.Offline;
+        public int Temperature;
 
-        try
+        // The temperature the worker wants. Separate from the real reading.
+        public int? Target_temperature = null;
+
+        // The forge's limit card. All checks read their numbers from here.
+        public ForgeConfiguration Config = new ForgeConfiguration();
+
+        // The forge's alarm notepad. Alarms are recorded here.
+        public ForgeAlarms Alarms = new ForgeAlarms();
+
+        public int Fuel_level;
+        public int Equipment_health;
+        public string Production_status = "stopped";
+
+        public string Temperature_status = "Normal";
+        public string Fuel_level_status = "Normal";
+        public string Equipment_health_status = "Normal";
+
+        int Current_row = 1;
+
+        // True while the forge is reading data, false when stopped.
+        bool Is_monitoring = false;
+
+        // False = follow the CSV (auto). True = a worker has taken control (manual).
+        bool Manual_mode = false;
+
+        // Starts as an empty list; Initialize fills it from the CSV.
+        string[] Csv_lines = Array.Empty<string>();
+
+
+
+        // Runs once when the forge is created.
+        public ForgeSystem()
         {
-            if (File.Exists(path))
+            Initialize();
+        }
+
+        // Gets the forge ready before monitoring starts.
+        // Loads every line of the CSV into memory and goes back to row 1.
+        public void Initialize()
+        {
+            // Look for the CSV next to the running program,
+            // so it also works in the built app outside Visual Studio.
+            string path = Path.Combine(AppContext.BaseDirectory, "Source", "Forge", "ForgeData.csv");
+
+            Csv_lines = File.ReadAllLines(path);
+            Current_row = 1;
+        }
+
+        // Switches the forge on so it starts reading data.
+        public void StartMonitoring()
+        {
+            Is_monitoring = true;
+        }
+
+        // Switches the forge off so it stops reading data.
+        public void StopMonitoring()
+        {
+            Is_monitoring = false;
+        }
+
+
+        // Packs the forge's latest information for the dashboard.
+        public DeviceTelemetry GetTelemetry()
+        {
+            // Show the target only if a worker has set one; otherwise show nothing.
+            string Target_text = Target_temperature.HasValue ? $" (Target: {Target_temperature}C)" : "";
+
+            return new DeviceTelemetry
             {
-                string[] lines = File.ReadAllLines(path);
-                if (lines.Length > 1)
-                {
-                    _csvLines = lines;
-                    _dataError = string.Empty;
-                }
-                else
-                {
-                    _dataError = "Forge CSV contains no data rows";
-                }
+                DeviceId = DeviceId,
+                DeviceName = DeviceName,
+                Status = Status,
+                // One line of readings for the dashboard to display.
+                Summary = $"Temp: {Temperature}C{Target_text} | Fuel: {Fuel_level}% | Health: {Equipment_health}% | Production: {Production_status}",
+                Timestamp = DateTime.Now
+            };
+        }
+
+        
+
+        public void ReadNextRow()
+        {
+            // If the forge is switched off, don't read anything.
+            if (!Is_monitoring)
+            {
+                return;
             }
-        }
-        catch (IOException ex)
-        {
-            _dataError = $"Cannot read Forge CSV: {ex.Message}";
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            _dataError = $"Cannot read Forge CSV: {ex.Message}";
-        }
 
-        Status = DeviceStatus.Offline;
-        PublishTelemetry();
-    }
-
-    public void StartMonitoring()
-    {
-        StopMonitoring();
-        _isMonitoring = true;
-
-        if (_csvLines.Length > 1)
-        {
-            _timer = new System.Threading.Timer(
-                _ => ReadNextRow(),
-                null,
-                TimeSpan.Zero,
-                TimeSpan.FromSeconds(3));
-        }
-    }
-
-    public void StopMonitoring()
-    {
-        _isMonitoring = false;
-        _timer?.Dispose();
-        _timer = null;
-    }
-
-    public DeviceTelemetry GetTelemetry()
-    {
-        string target = TargetTemperature.HasValue
-            ? $" (Target: {TargetTemperature.Value}C)"
-            : string.Empty;
-        string summary = string.IsNullOrEmpty(_dataError)
-            ? $"Temperature: {Temperature}C{target} | Fuel Level: {FuelLevel}% | " +
-              $"Equipment Health: {EquipmentHealth}% | Production Status: {ProductionStatus}"
-            : $"{_dataError} | Temperature: {Temperature}C{target} | " +
-              $"Fuel Level: {FuelLevel}% | Equipment Health: {EquipmentHealth}% | " +
-              $"Production Status: {ProductionStatus}";
-
-        return new DeviceTelemetry
-        {
-            DeviceId = DeviceId,
-            DeviceName = DeviceName,
-            Status = Status,
-            Summary = summary,
-            Metrics = _hasValidData
-                ? new TelemetryMetric[]
-                {
-                    new(
-                        "Temperature",
-                        Temperature.ToString(),
-                        "C",
-                        Math.Clamp(Temperature / 10m, 0m, 100m),
-                        Status == DeviceStatus.Offline ? DeviceStatus.Offline : ToDeviceStatus(_temperatureStatus)),
-                    new(
-                        "Fuel level",
-                        FuelLevel.ToString(),
-                        "%",
-                        FuelLevel,
-                        Status == DeviceStatus.Offline ? DeviceStatus.Offline : ToDeviceStatus(_fuelLevelStatus)),
-                    new(
-                        "Equipment health",
-                        EquipmentHealth.ToString(),
-                        "%",
-                        EquipmentHealth,
-                        Status == DeviceStatus.Offline ? DeviceStatus.Offline : ToDeviceStatus(_equipmentHealthStatus)),
-                    new(
-                        "Production",
-                        ProductionStatus.Replace('_', ' '),
-                        string.Empty,
-                        null,
-                        Status)
-                }
-                : Array.Empty<TelemetryMetric>(),
-            Timestamp = DateTime.Now
-        };
-    }
-
-    private static DeviceStatus ToDeviceStatus(string status) =>
-        status switch
-        {
-            "Critical" => DeviceStatus.Critical,
-            "Warning" => DeviceStatus.Warning,
-            _ => DeviceStatus.Normal
-        };
-
-    public void ReadNextRow()
-    {
-        if (!_isMonitoring)
-        {
-            return;
-        }
-
-        if (_csvLines.Length <= 1)
-        {
-            Status = DeviceStatus.Offline;
-            PublishTelemetry();
-            return;
-        }
-
-        if (_currentRow >= _csvLines.Length)
-        {
-            _currentRow = 1;
-        }
-
-        string[] values = _csvLines[_currentRow].Split(',');
-        _currentRow++;
-
-        if (values.Length < 4 ||
-            !int.TryParse(values[0], out int temperature) ||
-            !int.TryParse(values[1], out int fuelLevel) ||
-            !int.TryParse(values[2], out int equipmentHealth) ||
-            fuelLevel is < 0 or > 100 ||
-            equipmentHealth is < 0 or > 100 ||
-            values[3].Trim() is not
-                ("stopped" or "active" or "paused" or "completed" or "emergency_stopped"))
-        {
-            _dataError = "Invalid Forge CSV row";
-            Status = DeviceStatus.Offline;
-            PublishTelemetry();
-            return;
-        }
-
-        _dataError = string.Empty;
-        _hasValidData = true;
-        Temperature = temperature;
-        FuelLevel = fuelLevel;
-        EquipmentHealth = equipmentHealth;
-        if (!_manualMode)
-        {
-            ProductionStatus = values[3].Trim();
-            if (ProductionStatus == "emergency_stopped")
+            string Row_text = Csv_lines[Current_row];
+            string[] Row_values = Row_text.Split(',');
+            // Turn the text into numbers safely. If the row is too short,
+            // or any piece isn't a real number, skip this row instead of crashing.
+            if (Row_values.Length < 4
+                || !int.TryParse(Row_values[0], out int New_temperature)
+                || !int.TryParse(Row_values[1], out int New_fuel_level)
+                || !int.TryParse(Row_values[2], out int New_equipment_health))
             {
-                _manualMode = true;
+                // Move the bookmark past the bad row, then stop here.
+                Current_row++;
+                if (Current_row == Csv_lines.Length)
+                {
+                    Current_row = 1;
+                }
+                return;
+            }
+
+            // The row is good, so save the numbers.
+            Temperature = New_temperature;
+            Fuel_level = New_fuel_level;
+            Equipment_health = New_equipment_health;
+
+            // In auto mode, follow the CSV's production word.
+            // Once a worker presses a button (manual mode), ignore the CSV for production.
+            if (!Manual_mode)
+            {
+                Production_status = Row_values[3];
+
+                // If the CSV causes an emergency, lock it in manual mode,
+                // so only a worker pressing Reset can clear it.
+                if (Production_status == "emergency_stopped")
+                {
+                    Manual_mode = true;
+                }
+
+            }
+
+            CheckStatus();
+
+            Current_row++;
+
+            if (Current_row == Csv_lines.Length)
+            {
+                Current_row = 1;
             }
         }
 
-        CheckStatus();
-        PublishTelemetry();
-    }
-
-    public void CheckStatus()
-    {
-        string previousTemperatureStatus = _temperatureStatus;
-        string previousFuelLevelStatus = _fuelLevelStatus;
-        string previousEquipmentHealthStatus = _equipmentHealthStatus;
-
-        _temperatureStatus = Temperature >= Config.TempCritical
-            ? "Critical"
-            : Temperature > Config.TempWarning
-                ? "Warning"
-                : "Normal";
-
-        _fuelLevelStatus = FuelLevel < Config.FuelCritical
-            ? "Critical"
-            : FuelLevel <= Config.FuelWarning
-                ? "Warning"
-                : "Normal";
-
-        _equipmentHealthStatus = EquipmentHealth <= Config.HealthCritical
-            ? "Critical"
-            : EquipmentHealth <= Config.HealthWarning
-                ? "Warning"
-                : "Normal";
-
-        PublishThresholdAlarm(
-            "Temperature",
-            previousTemperatureStatus,
-            _temperatureStatus,
-            $"{Temperature}C");
-        PublishThresholdAlarm(
-            "Fuel Level",
-            previousFuelLevelStatus,
-            _fuelLevelStatus,
-            $"{FuelLevel}%");
-        PublishThresholdAlarm(
-            "Equipment Health",
-            previousEquipmentHealthStatus,
-            _equipmentHealthStatus,
-            $"{EquipmentHealth}%");
-
-        if (_temperatureStatus == "Critical" ||
-            _fuelLevelStatus == "Critical" ||
-            _equipmentHealthStatus == "Critical")
+        public void CheckStatus()
         {
-            Status = DeviceStatus.Critical;
+            // Remember each label from the last check, so we only raise an alarm
+            // when a reading BECOMES Critical, not on every row while it stays Critical.
+            string Old_temperature_status = Temperature_status;
+            string Old_fuel_level_status = Fuel_level_status;
+            string Old_equipment_health_status = Equipment_health_status;
+
+            if (Temperature >= Config.Temp_critical)
+            {
+                Temperature_status = "Critical";
+
+                // Only raise an alarm if temperature has JUST become Critical.
+                // If it was already Critical last time, the alarm was already recorded.
+                if (Old_temperature_status != "Critical")
+                {
+                    Alarms.RaiseAlarm($"CRITICAL: Temperature at {Temperature}C");
+                }
+            }
+
+            else if (Temperature > Config.Temp_warning)
+            {
+                Temperature_status = "Warning";
+            }
+
+            else { Temperature_status = "Normal"; }
+
+
+
+            if (Fuel_level < Config.Fuel_critical)
+            {
+                Fuel_level_status = "Critical";
+
+                // Only raise an alarm if fuel has JUST become Critical.
+                if (Old_fuel_level_status != "Critical")
+                {
+                    Alarms.RaiseAlarm($"CRITICAL: Fuel at {Fuel_level}%");
+                }
+            }
+
+            else if (Fuel_level <= Config.Fuel_warning)
+            {
+                Fuel_level_status = "Warning";
+            }
+
+            else { Fuel_level_status = "Normal"; }
+
+
+            if (Equipment_health <= Config.Health_critical)
+            {
+                Equipment_health_status = "Critical";
+
+                // Only raise an alarm if equipment health has JUST become Critical.
+                if (Old_equipment_health_status != "Critical")
+                {
+                    Alarms.RaiseAlarm($"CRITICAL: Equipment health at {Equipment_health}%");
+                }
+            }
+
+            else if (Equipment_health <= Config.Health_warning)
+            {
+                Equipment_health_status = "Warning";
+            }
+
+            else { Equipment_health_status = "Normal"; }
+
+
+
+            // Work out the overall forge condition.
+            // The worst label wins: one Critical makes the whole forge Critical.
+            if (Temperature_status == "Critical" || Fuel_level_status == "Critical" || Equipment_health_status == "Critical")
+            {
+                Status = DeviceStatus.Critical;
+            }
+            // If nothing is Critical but something is Warning, the forge is Warning.
+            else if (Temperature_status == "Warning" || Fuel_level_status == "Warning" || Equipment_health_status == "Warning")
+            {
+                Status = DeviceStatus.Warning;
+            }
+            // Otherwise everything is fine.
+            else
+            {
+                Status = DeviceStatus.Normal;
+            }
+
+
         }
-        else if (_temperatureStatus == "Warning" ||
-                 _fuelLevelStatus == "Warning" ||
-                 _equipmentHealthStatus == "Warning")
-        {
-            Status = DeviceStatus.Warning;
-        }
-        else
-        {
-            Status = DeviceStatus.Normal;
-        }
-    }
 
-    private void PublishThresholdAlarm(
-        string metric,
-        string previousStatus,
-        string currentStatus,
-        string value)
-    {
-        if (currentStatus == previousStatus ||
-            (currentStatus != "Warning" && currentStatus != "Critical"))
-        {
-            return;
-        }
-
-        string description = $"{metric} is {currentStatus}: {value}";
-        if (currentStatus == "Critical")
-        {
-            Alarms.RaiseAlarm($"CRITICAL: {description}");
-        }
-
-        _messageBus.Publish(new AlarmRaisedMessage
-        {
-            DeviceId = DeviceId,
-            DeviceName = DeviceName,
-            Severity = currentStatus,
-            Description = description,
-            Timestamp = DateTime.Now
-        });
-    }
-
-    private void PublishTelemetry()
-    {
-        _messageBus.Publish(
-            new TelemetryUpdatedMessage(GetTelemetry()));
     }
 }

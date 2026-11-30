@@ -1,11 +1,32 @@
-namespace Roundtable_Hold_SCADA_HMI.Source.Forge;
+﻿using System;
+using System.Collections.Generic;
+using System.Text;
 
-internal sealed class ForgeConfiguration
+namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 {
-    public int TempWarning { get; set; } = 800;
-    public int TempCritical { get; set; } = 850;
-    public int FuelWarning { get; set; } = 50;
-    public int FuelCritical { get; set; } = 30;
-    public int HealthWarning { get; set; } = 70;
-    public int HealthCritical { get; set; } = 50;
+    internal class ForgeConfiguration
+    {
+        // --- Temperature limits ---
+        // Above this temperature is a Warning (800 itself is still Normal).
+        public int Temp_warning = 800;
+
+        // At or above this temperature is Critical.
+        public int Temp_critical = 850;
+
+        // --- Fuel limits ---
+        // Fuel at or below this is a Warning.
+        public int Fuel_warning = 50;
+
+        // Fuel below this is Critical.
+        public int Fuel_critical = 30;
+
+        // --- Equipment health limits ---
+        // Health at or below this is a Warning.
+        public int Health_warning = 70;
+
+        // Health at or below this is Critical.
+        public int Health_critical = 50;
+
+    }
+
 }
