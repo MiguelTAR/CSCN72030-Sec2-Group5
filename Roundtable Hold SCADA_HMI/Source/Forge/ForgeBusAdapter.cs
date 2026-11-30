@@ -24,6 +24,50 @@ internal sealed class ForgeBusAdapter : IDeviceModule
     {
         _messageBus = messageBus ??
             throw new ArgumentNullException(nameof(messageBus));
+
+        // Commands arrive from the HMI through the bus (SRS FR-09).
+        _messageBus.Subscribe<DeviceCommandMessage>(HandleCommand);
+    }
+
+    // Translates a DeviceCommandMessage into one of the original
+    // ForgeCommands and replies with a CommandResultMessage.
+    private void HandleCommand(DeviceCommandMessage command)
+    {
+        if (command.TargetDeviceId != DeviceId)
+        {
+            return;
+        }
+
+        string result = command.CommandName switch
+        {
+            "Start" => RunCommand(forge => forge.StartProduction()),
+            "Pause" => RunCommand(forge => forge.PauseProduction()),
+            "Stop" => RunCommand(forge => forge.StopProduction()),
+            "EmergencyShutdown" => RunCommand(forge => forge.EmergencyShutdown()),
+            "ResetEmergency" => RunCommand(forge => forge.ResetEmergency()),
+            "SetTarget" when int.TryParse(command.Parameter, out int target)
+                => RunCommand(forge => forge.AdjustTemperature(target)),
+            "SetTarget" => "Invalid temperature: enter a whole number.",
+            _ => $"Unknown command: {command.CommandName}"
+        };
+
+        // The original commands report refusals as messages such as
+        // "Cannot start: ..." or "Invalid temperature: ...".
+        bool success =
+            !result.StartsWith("Cannot", StringComparison.Ordinal) &&
+            !result.StartsWith("Invalid", StringComparison.Ordinal) &&
+            !result.StartsWith("Nothing", StringComparison.Ordinal) &&
+            !result.StartsWith("Unknown", StringComparison.Ordinal) &&
+            !result.EndsWith("already stopped.", StringComparison.Ordinal);
+
+        _messageBus.Publish(new CommandResultMessage
+        {
+            DeviceId = DeviceId,
+            CommandName = command.CommandName,
+            Success = success,
+            ResultMessage = result,
+            Timestamp = DateTime.Now
+        });
     }
 
     public string DeviceId => _forge.DeviceId;
@@ -44,9 +88,70 @@ internal sealed class ForgeBusAdapter : IDeviceModule
     {
         lock (_sync)
         {
-            return _forge.GetTelemetry();
+            return BuildTelemetry();
         }
     }
+
+    // Uses the original GetTelemetry() unchanged, then adds the individual
+    // readings so master's room page can draw its cards and trend charts.
+    // Call only while holding _sync.
+    private DeviceTelemetry BuildTelemetry()
+    {
+        DeviceTelemetry telemetry = _forge.GetTelemetry();
+        if (_forge.Status == DeviceStatus.Offline)
+        {
+            return telemetry;
+        }
+
+        List<TelemetryMetric> metrics = new()
+        {
+            new(
+                "Temperature",
+                _forge.Temperature.ToString(),
+                "C",
+                Math.Clamp(_forge.Temperature / 10m, 0m, 100m),
+                ToStatus(_forge.Temperature_status)),
+            new(
+                "Fuel level",
+                _forge.Fuel_level.ToString(),
+                "%",
+                Math.Clamp(_forge.Fuel_level, 0, 100),
+                ToStatus(_forge.Fuel_level_status)),
+            new(
+                "Equipment health",
+                _forge.Equipment_health.ToString(),
+                "%",
+                Math.Clamp(_forge.Equipment_health, 0, 100),
+                ToStatus(_forge.Equipment_health_status)),
+            new(
+                "Production",
+                _forge.Production_status.Replace('_', ' '),
+                string.Empty,
+                null,
+                _forge.Status)
+        };
+
+        if (_forge.Target_temperature is int target)
+        {
+            metrics.Insert(1, new TelemetryMetric(
+                "Target temperature",
+                target.ToString(),
+                "C",
+                Math.Clamp(target / 10m, 0m, 100m),
+                DeviceStatus.Normal));
+        }
+
+        telemetry.Metrics = metrics;
+        return telemetry;
+    }
+
+    private static DeviceStatus ToStatus(string status) =>
+        status switch
+        {
+            "Critical" => DeviceStatus.Critical,
+            "Warning" => DeviceStatus.Warning,
+            _ => DeviceStatus.Normal
+        };
 
     public void Initialize()
     {
@@ -117,7 +222,7 @@ internal sealed class ForgeBusAdapter : IDeviceModule
 
         lock (_sync)
         {
-            telemetry = _forge.GetTelemetry();
+            telemetry = BuildTelemetry();
             List<string> alarms = _forge.Alarms.Alarm_list;
             newAlarms = alarms.Skip(_alarmsPublished).ToArray();
             _alarmsPublished = alarms.Count;

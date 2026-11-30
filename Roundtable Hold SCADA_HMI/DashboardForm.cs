@@ -151,6 +151,9 @@ namespace Roundtable_Hold_SCADA_HMI
 
         private Label? _mapHubStatusLabel;
 
+        // forge-original-test: shows the result of the last Forge command.
+        private Label? _forgeCommandResultLabel;
+
         private string? _activeRoomPageId;
 
         // =========================================================
@@ -1077,6 +1080,115 @@ namespace Roundtable_Hold_SCADA_HMI
             Interlocked.Increment(ref _commandMessagesReceived);
             AddRecentTimestamp(_recentMessageTimes);
             _eventRepository.QueueCommandResult(message);
+
+            if (message.DeviceId == ForgeDeviceId)
+            {
+                if (InvokeRequired)
+                {
+                    BeginInvoke(() => ShowForgeCommandResult(message));
+                }
+                else
+                {
+                    ShowForgeCommandResult(message);
+                }
+            }
+        }
+
+        // forge-original-test: Forge command panel.
+        private void ShowForgeCommandResult(CommandResultMessage message)
+        {
+            if (_forgeCommandResultLabel is null || _forgeCommandResultLabel.IsDisposed)
+            {
+                return;
+            }
+
+            _forgeCommandResultLabel.Text =
+                $"{message.Timestamp:HH:mm:ss}  {message.CommandName}: {message.ResultMessage}";
+            _forgeCommandResultLabel.ForeColor = message.Success
+                ? Color.MediumSeaGreen
+                : Color.IndianRed;
+        }
+
+        private void SendForgeCommand(string commandName, string? parameter = null)
+        {
+            _messageBus.Publish(new DeviceCommandMessage
+            {
+                TargetDeviceId = ForgeDeviceId,
+                CommandName = commandName,
+                Parameter = parameter,
+                Timestamp = DateTime.Now
+            });
+        }
+
+        private Panel CreateForgeCommandPanel()
+        {
+            Panel panel = new()
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.FromArgb(18, 39, 49),
+                Padding = new Padding(14, 8, 14, 6)
+            };
+
+            FlowLayoutPanel buttons = new()
+            {
+                Dock = DockStyle.Top,
+                Height = 40,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                BackColor = Color.Transparent
+            };
+
+            Button MakeButton(string text, Action onClick)
+            {
+                Button button = new()
+                {
+                    Text = text,
+                    AutoSize = true,
+                    Height = 32,
+                    Margin = new Padding(0, 0, 8, 0),
+                    FlatStyle = FlatStyle.Flat,
+                    ForeColor = _primaryTextColor,
+                    BackColor = Color.FromArgb(25, 50, 61),
+                    Cursor = Cursors.Hand
+                };
+                button.FlatAppearance.BorderColor = Color.FromArgb(75, 98, 108);
+                button.Click += (_, _) => onClick();
+                return button;
+            }
+
+            NumericUpDown target = new()
+            {
+                Minimum = -100,
+                Maximum = 2000,
+                Value = 500,
+                Width = 80,
+                Margin = new Padding(16, 4, 6, 0)
+            };
+
+            buttons.Controls.Add(MakeButton("Start", () => SendForgeCommand("Start")));
+            buttons.Controls.Add(MakeButton("Pause", () => SendForgeCommand("Pause")));
+            buttons.Controls.Add(MakeButton("Stop", () => SendForgeCommand("Stop")));
+            buttons.Controls.Add(MakeButton("Emergency Shutdown", () => SendForgeCommand("EmergencyShutdown")));
+            buttons.Controls.Add(MakeButton("Reset Emergency", () => SendForgeCommand("ResetEmergency")));
+            buttons.Controls.Add(target);
+            buttons.Controls.Add(MakeButton(
+                "Set Target °C",
+                () => SendForgeCommand(
+                    "SetTarget",
+                    ((int)target.Value).ToString(CultureInfo.InvariantCulture))));
+
+            _forgeCommandResultLabel = new Label
+            {
+                Dock = DockStyle.Bottom,
+                Height = 22,
+                Text = "OPERATOR COMMANDS  /  results appear here and in Event History",
+                ForeColor = _secondaryTextColor,
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold)
+            };
+
+            panel.Controls.Add(buttons);
+            panel.Controls.Add(_forgeCommandResultLabel);
+            return panel;
         }
 
         private static void AddRecentTimestamp(ConcurrentQueue<DateTime> timestamps)
@@ -1167,6 +1279,7 @@ namespace Roundtable_Hold_SCADA_HMI
             _diagnosticsPage = null;
             _overviewRecentEventsList = null;
             _overviewRecentAlarmsList = null;
+            _forgeCommandResultLabel = null;
             _overviewActivityTimer?.Stop();
             _overviewActivityTimer?.Dispose();
             _overviewActivityTimer = null;
@@ -1196,11 +1309,16 @@ namespace Roundtable_Hold_SCADA_HMI
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 2,
+                RowCount = deviceId == ForgeDeviceId ? 3 : 2,
                 BackColor = _backgroundColor,
                 Padding = new Padding(12)
             };
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 94F));
+            if (deviceId == ForgeDeviceId)
+            {
+                // forge-original-test: command panel row under the header.
+                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 78F));
+            }
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
             Panel header = new()
@@ -1309,7 +1427,15 @@ namespace Roundtable_Hold_SCADA_HMI
             content.Controls.Add(emptyState);
 
             layout.Controls.Add(header, 0, 0);
-            layout.Controls.Add(content, 0, 1);
+            if (deviceId == ForgeDeviceId)
+            {
+                layout.Controls.Add(CreateForgeCommandPanel(), 0, 1);
+                layout.Controls.Add(content, 0, 2);
+            }
+            else
+            {
+                layout.Controls.Add(content, 0, 1);
+            }
             _pageBodyPanel.Controls.Add(layout);
 
             RoomPageControls page = new(
