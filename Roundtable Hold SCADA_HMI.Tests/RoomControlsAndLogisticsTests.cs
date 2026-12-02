@@ -22,6 +22,11 @@ public sealed class RoomControlsAndLogisticsTests
             ("INIT", 20),
             ("UPDATE", 35));
         GideonLibrarySystem library = new(messageBus, libraryPath);
+        List<CommandResultMessage> commandResults = [];
+        using IDisposable resultSubscription =
+            messageBus.Subscribe<CommandResultMessage>(commandResults.Add);
+        using DeviceCommandRouter commandRouter =
+            new(messageBus, [forge, chamber, library, hall]);
 
         try
         {
@@ -36,16 +41,23 @@ public sealed class RoomControlsAndLogisticsTests
 
             await WaitForValidTelemetryAsync(forge, chamber, hall);
 
-            foreach (var room in new (string DeviceId, Func<DeviceCommandMessage, CommandResultMessage> Execute, Func<DeviceTelemetry> Telemetry)[]
+            foreach (var room in new (string DeviceId, Func<DeviceTelemetry> Telemetry)[]
             {
-                (forge.DeviceId, forge.HandleCommand, forge.GetTelemetry),
-                (chamber.DeviceId, chamber.HandleCommand, chamber.GetTelemetry),
-                (hall.DeviceId, hall.HandleCommand, hall.GetTelemetry),
-                (library.DeviceId, library.HandleCommand, library.GetTelemetry)
+                (forge.DeviceId, forge.GetTelemetry),
+                (chamber.DeviceId, chamber.GetTelemetry),
+                (hall.DeviceId, hall.GetTelemetry),
+                (library.DeviceId, library.GetTelemetry)
             })
             {
-                Assert.True(room.Execute(CreateCommand(room.DeviceId, "Open Door")).Success);
-                Assert.True(room.Execute(CreateCommand(room.DeviceId, "Lights Off")).Success);
+                messageBus.Publish(CreateCommand(room.DeviceId, "Open Door"));
+                Assert.Equal(room.DeviceId, Assert.Single(commandResults).DeviceId);
+                Assert.True(commandResults[^1].Success);
+                commandResults.Clear();
+
+                messageBus.Publish(CreateCommand(room.DeviceId, "Lights Off"));
+                Assert.Equal(room.DeviceId, Assert.Single(commandResults).DeviceId);
+                Assert.True(commandResults[^1].Success);
+                commandResults.Clear();
 
                 Assert.Equal("Open", GetMetric(room.Telemetry(), "Door").Value);
                 Assert.Equal("Off", GetMetric(room.Telemetry(), "Lighting").Value);
@@ -58,6 +70,73 @@ public sealed class RoomControlsAndLogisticsTests
             hall.StopMonitoring();
             library.StopMonitoring();
             DeleteLibraryCsv(libraryPath);
+        }
+    }
+
+    [Fact]
+    public async Task FurnaceTemperatureAndProductionCommandsRouteAndReportFeedback()
+    {
+        RoundTableMessageBus messageBus = new();
+        ForgeSystem forge = new(messageBus);
+        List<CommandResultMessage> commandResults = [];
+        using IDisposable resultSubscription =
+            messageBus.Subscribe<CommandResultMessage>(commandResults.Add);
+        using DeviceCommandRouter commandRouter = new(messageBus, [forge]);
+
+        try
+        {
+            forge.Initialize();
+            forge.StartMonitoring();
+            DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+            while (forge.Temperature != 22 && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(10);
+            }
+
+            Assert.Equal(22, forge.Temperature);
+
+            messageBus.Publish(new DeviceCommandMessage
+            {
+                TargetDeviceId = forge.DeviceId,
+                CommandName = "Set Target Temperature",
+                Parameter = "800"
+            });
+            Assert.True(Assert.Single(commandResults).Success);
+            Assert.Equal("800", GetMetric(forge.GetTelemetry(), "Target temperature").Value);
+
+            commandResults.Clear();
+            messageBus.Publish(CreateCommand(forge.DeviceId, "Increase Temperature"));
+            Assert.True(Assert.Single(commandResults).Success);
+            Assert.Equal("810", GetMetric(forge.GetTelemetry(), "Target temperature").Value);
+
+            commandResults.Clear();
+            messageBus.Publish(CreateCommand(forge.DeviceId, "Decrease Temperature"));
+            Assert.True(Assert.Single(commandResults).Success);
+            Assert.Equal("800", GetMetric(forge.GetTelemetry(), "Target temperature").Value);
+
+            commandResults.Clear();
+            messageBus.Publish(new DeviceCommandMessage
+            {
+                TargetDeviceId = forge.DeviceId,
+                CommandName = "Set Target Temperature",
+                Parameter = "1001"
+            });
+            Assert.False(Assert.Single(commandResults).Success);
+            Assert.Equal("800", GetMetric(forge.GetTelemetry(), "Target temperature").Value);
+
+            commandResults.Clear();
+            messageBus.Publish(CreateCommand(forge.DeviceId, "Start Production"));
+            Assert.True(Assert.Single(commandResults).Success);
+            Assert.Equal("Running", GetMetric(forge.GetTelemetry(), "Production").Value);
+
+            commandResults.Clear();
+            messageBus.Publish(CreateCommand(forge.DeviceId, "Stop Production"));
+            Assert.True(Assert.Single(commandResults).Success);
+            Assert.Equal("Stopped", GetMetric(forge.GetTelemetry(), "Production").Value);
+        }
+        finally
+        {
+            forge.Dispose();
         }
     }
 

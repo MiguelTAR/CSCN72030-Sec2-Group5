@@ -10,6 +10,7 @@ using System.Drawing;
 using System.Reflection;
 using System.Text;
 using System.Windows.Forms;
+using System.Windows.Forms.DataVisualization.Charting;
 
 namespace Roundtable_Hold_SCADA_HMI
 {
@@ -3486,15 +3487,13 @@ namespace Roundtable_Hold_SCADA_HMI
             DateTime Timestamp,
             decimal Value);
 
-        private sealed class TelemetryTrendChart : Panel
+        private sealed class TelemetryTrendChart : Chart
         {
-            private static readonly Color DefaultChartLineColor =
-                Color.FromArgb(78, 201, 190);
-
-            private readonly Color _chartLineColor;
+            private readonly ChartArea _chartArea;
+            private readonly Series _series;
+            private readonly Title _title;
             private string _metricName;
             private string _unit;
-            private TelemetryTrendSample[] _samples = Array.Empty<TelemetryTrendSample>();
 
             public TelemetryTrendChart(
                 string metricName,
@@ -3503,13 +3502,52 @@ namespace Roundtable_Hold_SCADA_HMI
             {
                 _metricName = metricName;
                 _unit = unit;
-                _chartLineColor = lineColor ?? DefaultChartLineColor;
                 BackColor = Color.FromArgb(18, 39, 49);
                 AccessibleRole = AccessibleRole.Chart;
                 AccessibleName = $"{metricName} trend chart";
                 AccessibleDescription = $"Recent {metricName} telemetry values plotted over time.";
                 DoubleBuffered = true;
-                ResizeRedraw = true;
+
+                _chartArea = new ChartArea("Trend")
+                {
+                    BackColor = BackColor
+                };
+                _chartArea.AxisX.LabelStyle.ForeColor = Color.FromArgb(165, 180, 191);
+                _chartArea.AxisX.LabelStyle.Format = "HH:mm:ss";
+                _chartArea.AxisX.LabelStyle.Font = new Font("Segoe UI", 7F);
+                _chartArea.AxisX.LineColor = Color.FromArgb(61, 81, 89);
+                _chartArea.AxisX.MajorGrid.Enabled = false;
+                _chartArea.AxisY.LabelStyle.ForeColor = Color.FromArgb(165, 180, 191);
+                _chartArea.AxisY.LabelStyle.Format = "0.##";
+                _chartArea.AxisY.LabelStyle.Font = new Font("Segoe UI", 7F);
+                _chartArea.AxisY.LineColor = Color.FromArgb(61, 81, 89);
+                _chartArea.AxisY.IsStartedFromZero = false;
+                _chartArea.AxisY.MajorGrid.LineColor = Color.FromArgb(47, 69, 78);
+                _chartArea.AxisY.MajorGrid.LineDashStyle = ChartDashStyle.Dash;
+                ChartAreas.Add(_chartArea);
+
+                _series = new Series("Values")
+                {
+                    ChartArea = _chartArea.Name,
+                    ChartType = SeriesChartType.Line,
+                    Color = lineColor ?? Color.FromArgb(78, 201, 190),
+                    BorderWidth = 2,
+                    MarkerStyle = MarkerStyle.Circle,
+                    MarkerSize = 4,
+                    XValueType = ChartValueType.DateTime,
+                    YValueType = ChartValueType.Double
+                };
+                Series.Add(_series);
+
+                _title = new Title
+                {
+                    ForeColor = Color.FromArgb(202, 166, 101),
+                    Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                    Alignment = ContentAlignment.TopLeft,
+                    Docking = Docking.Top
+                };
+                Titles.Add(_title);
+                UpdateTitle(null);
             }
 
             public void UpdateSeries(
@@ -3519,125 +3557,28 @@ namespace Roundtable_Hold_SCADA_HMI
             {
                 _metricName = metricName;
                 _unit = unit;
-                _samples = samples.ToArray();
+                _series.Points.Clear();
+                foreach (TelemetryTrendSample sample in samples)
+                {
+                    int pointIndex = _series.Points.AddXY(
+                        sample.Timestamp.ToLocalTime(),
+                        (double)sample.Value);
+                    _series.Points[pointIndex].ToolTip =
+                        $"{sample.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm:ss}: " +
+                        $"{FormatValue(sample.Value)} {_unit}".TrimEnd();
+                }
+
                 AccessibleName = $"{metricName} trend chart";
+                UpdateTitle(samples.Count == 0 ? null : samples[^1].Value);
                 Invalidate();
             }
 
-            protected override void OnPaint(PaintEventArgs e)
+            private void UpdateTitle(decimal? currentValue)
             {
-                base.OnPaint(e);
-                e.Graphics.SmoothingMode =
-                    System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                e.Graphics.Clear(BackColor);
-
-                using Font titleFont = new("Segoe UI", 9F, FontStyle.Bold);
-                using Font axisFont = new("Segoe UI", 7F);
-                using Font valueFont = new("Segoe UI", 8F, FontStyle.Bold);
-                using SolidBrush titleBrush = new(Color.FromArgb(202, 166, 101));
-                using SolidBrush textBrush = new(Color.FromArgb(165, 180, 191));
-                using SolidBrush lineBrush = new(_chartLineColor);
-                using Pen gridPen = new(Color.FromArgb(47, 69, 78));
-                using Pen linePen = new(_chartLineColor, 2F);
-
-                e.Graphics.DrawString(
-                    _metricName.ToUpperInvariant(),
-                    titleFont,
-                    titleBrush,
-                    12,
-                    10);
-
-                if (_samples.Length > 0)
-                {
-                    string currentValue = $"{FormatValue(_samples[^1].Value)} {_unit}".Trim();
-                    SizeF valueSize = e.Graphics.MeasureString(currentValue, valueFont);
-                    e.Graphics.DrawString(
-                        currentValue,
-                        valueFont,
-                        lineBrush,
-                        Math.Max(12, ClientSize.Width - valueSize.Width - 12),
-                        11);
-                }
-
-                Rectangle plot = new(
-                    58,
-                    42,
-                    Math.Max(1, ClientSize.Width - 72),
-                    Math.Max(1, ClientSize.Height - 78));
-                decimal minimum = _samples.Length == 0 ? 0m : _samples.Min(sample => sample.Value);
-                decimal maximum = _samples.Length == 0 ? 1m : _samples.Max(sample => sample.Value);
-                if (minimum == maximum)
-                {
-                    decimal padding = Math.Max(1m, Math.Abs(minimum) * 0.05m);
-                    minimum -= padding;
-                    maximum += padding;
-                }
-
-                for (int step = 0; step <= 4; step++)
-                {
-                    float y = plot.Bottom - plot.Height * step / 4F;
-                    e.Graphics.DrawLine(gridPen, plot.Left, y, plot.Right, y);
-                    decimal axisValue = minimum + (maximum - minimum) * step / 4m;
-                    string axisLabel = FormatValue(axisValue);
-                    SizeF labelSize = e.Graphics.MeasureString(axisLabel, axisFont);
-                    e.Graphics.DrawString(
-                        axisLabel,
-                        axisFont,
-                        textBrush,
-                        Math.Max(0, plot.Left - labelSize.Width - 6),
-                        y - labelSize.Height / 2);
-                }
-
-                if (_samples.Length > 0)
-                {
-                    PointF[] points = new PointF[_samples.Length];
-                    decimal range = maximum - minimum;
-                    for (int index = 0; index < _samples.Length; index++)
-                    {
-                        float x = _samples.Length == 1
-                            ? plot.Left + plot.Width / 2F
-                            : plot.Left + plot.Width * index / (_samples.Length - 1F);
-                        float y = plot.Bottom -
-                            (float)((_samples[index].Value - minimum) / range) * plot.Height;
-                        points[index] = new PointF(x, y);
-                    }
-
-                    if (points.Length > 1)
-                    {
-                        e.Graphics.DrawLines(linePen, points);
-                    }
-
-                    foreach (PointF point in points)
-                    {
-                        e.Graphics.FillEllipse(
-                            lineBrush,
-                            point.X - 2.5F,
-                            point.Y - 2.5F,
-                            5F,
-                            5F);
-                    }
-
-                    string firstTime = _samples[0].Timestamp.ToLocalTime().ToString(
-                        "HH:mm:ss",
-                        CultureInfo.CurrentCulture);
-                    string lastTime = _samples[^1].Timestamp.ToLocalTime().ToString(
-                        "HH:mm:ss",
-                        CultureInfo.CurrentCulture);
-                    e.Graphics.DrawString(firstTime, axisFont, textBrush, plot.Left, plot.Bottom + 5);
-                    SizeF lastTimeSize = e.Graphics.MeasureString(lastTime, axisFont);
-                    e.Graphics.DrawString(
-                        lastTime,
-                        axisFont,
-                        textBrush,
-                        Math.Max(plot.Left, plot.Right - lastTimeSize.Width),
-                        plot.Bottom + 5);
-                }
-
-                ControlPaint.DrawBorder(
-                    e.Graphics,
-                    ClientRectangle,
-                    Color.FromArgb(61, 81, 89),
-                    ButtonBorderStyle.Solid);
+                string value = currentValue.HasValue
+                    ? $"   {FormatValue(currentValue.Value)} {_unit}".TrimEnd()
+                    : string.Empty;
+                _title.Text = $"{_metricName.ToUpperInvariant()}{value}";
             }
 
             private static string FormatValue(decimal value) =>
