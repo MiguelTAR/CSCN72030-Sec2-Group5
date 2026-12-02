@@ -2250,26 +2250,10 @@ namespace Roundtable_Hold_SCADA_HMI
                 IReadOnlyList<EventHistoryRecord> records =
                     await _eventRepository.GetEventsAsync(
                         BuildEventHistoryFilter(page, 100000));
-                StringBuilder csv = new();
-                csv.AppendLine("Timestamp,Source,Type,Status,Message");
-                foreach (EventHistoryRecord record in records)
-                {
-                    csv.Append(EscapeCsv(record.Timestamp.ToString(
-                        "yyyy-MM-dd HH:mm:ss",
-                        CultureInfo.InvariantCulture)));
-                    csv.Append(',');
-                    csv.Append(EscapeCsv(record.Source));
-                    csv.Append(',');
-                    csv.Append(EscapeCsv(record.Type));
-                    csv.Append(',');
-                    csv.Append(EscapeCsv(record.Status));
-                    csv.Append(',');
-                    csv.AppendLine(EscapeCsv(record.Message));
-                }
-
+                string csv = EventHistoryCsvFormatter.Format(records);
                 await File.WriteAllTextAsync(
                     dialog.FileName,
-                    csv.ToString(),
+                    csv,
                     Encoding.UTF8);
                 if (!page.Status.IsDisposed)
                 {
@@ -2288,9 +2272,6 @@ namespace Roundtable_Hold_SCADA_HMI
                 }
             }
         }
-
-        private static string EscapeCsv(string value) =>
-            $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
         private static bool IsDatabaseOperationError(Exception exception) =>
             exception is Microsoft.Data.Sqlite.SqliteException or IOException or
