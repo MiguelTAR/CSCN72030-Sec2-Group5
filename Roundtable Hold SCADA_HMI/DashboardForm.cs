@@ -124,7 +124,8 @@ namespace Roundtable_Hold_SCADA_HMI
         private bool _diagnosticsDatabaseRefreshInProgress;
         private bool _overviewRefreshInProgress;
         private ListView? _overviewRecentEventsList;
-        private ListView? _overviewRecentAlarmsList;
+        private ListView? _overviewActiveAlarmsList;
+        private Button? _acknowledgeAlarmButton;
         private Button? _eventHistoryNavigationButton;
         private EventHistoryPageControls? _eventHistoryPage;
         private DiagnosticsPageControls? _diagnosticsPage;
@@ -1085,6 +1086,8 @@ namespace Roundtable_Hold_SCADA_HMI
             _subscriptions.Add(
                 _messageBus.Subscribe<AlarmClearedMessage>(HandleAlarmCleared));
             _subscriptions.Add(
+                _messageBus.Subscribe<AlarmAcknowledgedMessage>(HandleAlarmAcknowledged));
+            _subscriptions.Add(
                 _messageBus.Subscribe<DeviceCommandMessage>(HandleDeviceCommand));
             _subscriptions.Add(
                 _messageBus.Subscribe<CommandResultMessage>(HandleCommandResult));
@@ -1134,6 +1137,7 @@ namespace Roundtable_Hold_SCADA_HMI
             AddRecentTimestamp(_recentMessageTimes);
             AddRecentTimestamp(_recentAlarmTimes);
             _eventRepository.QueueAlarm(message);
+            RequestOverviewActivityRefresh();
         }
 
         private void HandleAlarmCleared(AlarmClearedMessage message)
@@ -1143,6 +1147,17 @@ namespace Roundtable_Hold_SCADA_HMI
             AddRecentTimestamp(_recentMessageTimes);
             AddRecentTimestamp(_recentAlarmTimes);
             _eventRepository.QueueAlarmCleared(message);
+            RequestOverviewActivityRefresh();
+        }
+
+        private void HandleAlarmAcknowledged(AlarmAcknowledgedMessage message)
+        {
+            Interlocked.Increment(ref _messagesProcessed);
+            Interlocked.Increment(ref _alarmMessagesReceived);
+            AddRecentTimestamp(_recentMessageTimes);
+            AddRecentTimestamp(_recentAlarmTimes);
+            _eventRepository.QueueAlarmAcknowledged(message);
+            RequestOverviewActivityRefresh();
         }
 
         private void HandleDeviceCommand(DeviceCommandMessage message)
@@ -1272,7 +1287,8 @@ namespace Roundtable_Hold_SCADA_HMI
             _eventHistoryPage = null;
             _diagnosticsPage = null;
             _overviewRecentEventsList = null;
-            _overviewRecentAlarmsList = null;
+            _overviewActiveAlarmsList = null;
+            _acknowledgeAlarmButton = null;
             _overviewActivityTimer?.Stop();
             _overviewActivityTimer?.Dispose();
             _overviewActivityTimer = null;
@@ -2447,13 +2463,14 @@ namespace Roundtable_Hold_SCADA_HMI
             };
 
             Panel databaseCard = CreateDiagnosticsCard("SQLITE DATABASE");
-            Label databaseStatus = AddDiagnosticsValueRow(databaseCard, "Status", 42);
-            Label databasePath = AddDiagnosticsValueRow(databaseCard, "File", 66);
-            Label databaseSize = AddDiagnosticsValueRow(databaseCard, "Database size", 90);
-            Label databaseTotal = AddDiagnosticsValueRow(databaseCard, "Total records", 114);
-            Label databaseTelemetry = AddDiagnosticsValueRow(databaseCard, "Telemetry records", 138);
-            Label databaseAlarms = AddDiagnosticsValueRow(databaseCard, "Alarm records", 162);
-            Label databaseCommands = AddDiagnosticsValueRow(databaseCard, "Command records", 186);
+            Label databaseStatus = AddDiagnosticsValueRow(databaseCard, "Status", 40);
+            Label databasePath = AddDiagnosticsValueRow(databaseCard, "File", 62);
+            Label databaseSize = AddDiagnosticsValueRow(databaseCard, "Database size", 84);
+            Label databaseTotal = AddDiagnosticsValueRow(databaseCard, "Total records", 106);
+            Label databaseTelemetry = AddDiagnosticsValueRow(databaseCard, "Telemetry records", 128);
+            Label databaseAlarms = AddDiagnosticsValueRow(databaseCard, "Alarm records", 150);
+            Label databaseCommands = AddDiagnosticsValueRow(databaseCard, "Command records", 172);
+            Label databaseLastBackup = AddDiagnosticsValueRow(databaseCard, "Last backup", 194);
 
             Panel chartsCard = CreateDiagnosticsCard("EVENT ACTIVITY  /  PER MINUTE");
             TableLayoutPanel chartsGrid = new()
@@ -2541,6 +2558,7 @@ namespace Roundtable_Hold_SCADA_HMI
                 databaseTelemetry,
                 databaseAlarms,
                 databaseCommands,
+                databaseLastBackup,
                 activityCharts,
                 activitySamples);
             _diagnosticsPage = page;
@@ -2728,21 +2746,7 @@ namespace Roundtable_Hold_SCADA_HMI
                 }
             }
 
-            if (!_eventRepository.IsOnline)
-            {
-                page.DatabaseStatus.Text =
-                    $"OFFLINE  /  retrying ({_eventRepository.PendingEventCount:N0} queued)";
-                page.DatabaseStatus.ForeColor = Color.IndianRed;
-                if (!string.IsNullOrWhiteSpace(_eventRepository.LastError))
-                {
-                    page.DatabaseStatus.AccessibleDescription = _eventRepository.LastError;
-                }
-            }
-            else
-            {
-                page.DatabaseStatus.Text = "ONLINE";
-                page.DatabaseStatus.ForeColor = Color.MediumSeaGreen;
-            }
+            UpdateDiagnosticsDatabaseHealth(page);
             page.DatabasePath.Text = _eventRepository.DatabaseFilePath;
 
             if (now - _lastDiagnosticsChartSample >= TimeSpan.FromSeconds(5))
@@ -2768,8 +2772,7 @@ namespace Roundtable_Hold_SCADA_HMI
                         return;
                     }
 
-                    page.DatabaseStatus.Text = "ONLINE";
-                    page.DatabaseStatus.ForeColor = Color.MediumSeaGreen;
+                    UpdateDiagnosticsDatabaseHealth(page);
                     page.DatabasePath.Text = statistics.FilePath;
                     page.DatabaseSize.Text = FormatFileSize(statistics.FileSizeBytes);
                     page.DatabaseTotal.Text = statistics.TotalRecordCount.ToString("N0", CultureInfo.CurrentCulture);
@@ -2784,9 +2787,7 @@ namespace Roundtable_Hold_SCADA_HMI
                         return;
                     }
 
-                    page.DatabaseStatus.Text =
-                        $"OFFLINE  /  retrying ({_eventRepository.PendingEventCount:N0} queued)";
-                    page.DatabaseStatus.ForeColor = Color.IndianRed;
+                    UpdateDiagnosticsDatabaseHealth(page);
                     page.DatabaseStatus.AccessibleDescription = exception.Message;
                 }
                 finally
@@ -2794,6 +2795,36 @@ namespace Roundtable_Hold_SCADA_HMI
                     _diagnosticsDatabaseRefreshInProgress = false;
                 }
             }
+        }
+
+        private void UpdateDiagnosticsDatabaseHealth(DiagnosticsPageControls page)
+        {
+            string? databaseError = _eventRepository.LastError;
+            string? maintenanceError = _eventRepository.LastMaintenanceError;
+            if (!_eventRepository.IsOnline)
+            {
+                page.DatabaseStatus.Text =
+                    $"OFFLINE  /  retrying ({_eventRepository.PendingEventCount:N0} queued)";
+                page.DatabaseStatus.ForeColor = Color.IndianRed;
+            }
+            else if (!string.IsNullOrWhiteSpace(maintenanceError))
+            {
+                page.DatabaseStatus.Text = "ONLINE  /  MAINTENANCE WARNING";
+                page.DatabaseStatus.ForeColor = Color.Goldenrod;
+            }
+            else
+            {
+                page.DatabaseStatus.Text = "ONLINE";
+                page.DatabaseStatus.ForeColor = Color.MediumSeaGreen;
+            }
+
+            page.DatabaseStatus.AccessibleDescription =
+                maintenanceError ?? databaseError ?? string.Empty;
+            page.DatabaseLastBackup.Text = _eventRepository.LastBackupUtc is DateTime lastBackup
+                ? lastBackup.ToLocalTime().ToString(
+                    "yyyy-MM-dd HH:mm:ss",
+                    CultureInfo.CurrentCulture)
+                : "Not created";
         }
 
         private static void UpdateActivityChart(
@@ -3103,7 +3134,7 @@ namespace Roundtable_Hold_SCADA_HMI
         {
             if (_overviewRefreshInProgress ||
                 _overviewRecentEventsList is null ||
-                _overviewRecentAlarmsList is null)
+                _overviewActiveAlarmsList is null)
             {
                 return;
             }
@@ -3114,12 +3145,11 @@ namespace Roundtable_Hold_SCADA_HMI
                 IReadOnlyList<EventHistoryRecord> recentEvents =
                     await _eventRepository.GetEventsAsync(
                         new EventHistoryFilter(null, null, "All", string.Empty, string.Empty, 6));
-                IReadOnlyList<EventHistoryRecord> recentAlarms =
-                    await _eventRepository.GetEventsAsync(
-                        new EventHistoryFilter(null, null, "Alarm", string.Empty, string.Empty, 5));
+                IReadOnlyList<ActiveAlarmRecord> activeAlarms =
+                    await _eventRepository.GetActiveAlarmsAsync();
 
                 if (_overviewRecentEventsList is null ||
-                    _overviewRecentAlarmsList is null ||
+                    _overviewActiveAlarmsList is null ||
                     IsDisposed)
                 {
                     return;
@@ -3129,10 +3159,7 @@ namespace Roundtable_Hold_SCADA_HMI
                     _overviewRecentEventsList,
                     recentEvents,
                     "No persisted events yet.");
-                PopulateOverviewEventList(
-                    _overviewRecentAlarmsList,
-                    recentAlarms,
-                    "No alarms recorded.");
+                PopulateActiveAlarmsList(_overviewActiveAlarmsList, activeAlarms);
             }
             catch (Exception exception) when (IsDatabaseOperationError(exception))
             {
@@ -3145,18 +3172,83 @@ namespace Roundtable_Hold_SCADA_HMI
                         $"Database warning: {exception.Message}");
                 }
 
-                if (_overviewRecentAlarmsList is not null &&
-                    !_overviewRecentAlarmsList.IsDisposed)
+                if (_overviewActiveAlarmsList is not null &&
+                    !_overviewActiveAlarmsList.IsDisposed)
                 {
-                    PopulateOverviewEventList(
-                        _overviewRecentAlarmsList,
-                        Array.Empty<EventHistoryRecord>(),
+                    PopulateActiveAlarmsList(
+                        _overviewActiveAlarmsList,
+                        Array.Empty<ActiveAlarmRecord>(),
                         $"Database warning: {exception.Message}");
                 }
             }
             finally
             {
                 _overviewRefreshInProgress = false;
+            }
+        }
+
+        private void RequestOverviewActivityRefresh()
+            {
+                if (IsDisposed || _overviewActiveAlarmsList is null)
+                {
+                    return;
+                }
+
+                if (InvokeRequired)
+                {
+                    BeginInvoke(() => _ = RefreshOverviewActivityAsync());
+                    return;
+                }
+
+                _ = RefreshOverviewActivityAsync();
+            }
+
+        private void PopulateActiveAlarmsList(
+            ListView list,
+            IReadOnlyList<ActiveAlarmRecord> alarms,
+            string? emptyMessage = null)
+        {
+            if (_acknowledgeAlarmButton is not null &&
+                !_acknowledgeAlarmButton.IsDisposed)
+            {
+                _acknowledgeAlarmButton.Enabled = false;
+            }
+
+            list.BeginUpdate();
+            try
+            {
+                list.Items.Clear();
+                if (alarms.Count == 0)
+                {
+                    ListViewItem emptyItem = new(emptyMessage ?? "No active alarms.");
+                    emptyItem.ForeColor = emptyMessage is null
+                        ? _secondaryTextColor
+                        : Color.IndianRed;
+                    list.Items.Add(emptyItem);
+                    return;
+                }
+
+                foreach (ActiveAlarmRecord alarm in alarms)
+                {
+                    ListViewItem item = new(alarm.Timestamp.ToString(
+                        "HH:mm:ss",
+                        CultureInfo.CurrentCulture))
+                    {
+                        Tag = alarm,
+                        ForeColor = alarm.IsAcknowledged
+                            ? _secondaryTextColor
+                            : Color.IndianRed
+                    };
+                    item.SubItems.Add(alarm.DeviceName);
+                    item.SubItems.Add(alarm.Severity);
+                    item.SubItems.Add(alarm.IsAcknowledged ? "ACKNOWLEDGED" : "ACTIVE");
+                    item.SubItems.Add(alarm.Message);
+                    list.Items.Add(item);
+                }
+            }
+            finally
+            {
+                list.EndUpdate();
             }
         }
 
@@ -3212,9 +3304,16 @@ namespace Roundtable_Hold_SCADA_HMI
         {
             Panel outerPanel = CreateDashboardSection();
 
-            Label title = CreateSectionTitle("Recent Alarms");
-            ListView alarmsList = CreateOverviewEventList();
-            _overviewRecentAlarmsList = alarmsList;
+            Label title = CreateSectionTitle("Active Alarms");
+            ListView alarmsList = CreateActiveAlarmsList();
+            _overviewActiveAlarmsList = alarmsList;
+
+            Button acknowledgeButton = CreateActionButton(
+                "Acknowledge selected",
+                new Point(18, 0));
+            acknowledgeButton.Size = new Size(170, 34);
+            acknowledgeButton.Enabled = false;
+            _acknowledgeAlarmButton = acknowledgeButton;
 
             Button reportButton = new Button
             {
@@ -3237,7 +3336,28 @@ namespace Roundtable_Hold_SCADA_HMI
 
             outerPanel.Controls.Add(title);
             outerPanel.Controls.Add(alarmsList);
+            outerPanel.Controls.Add(acknowledgeButton);
             outerPanel.Controls.Add(reportButton);
+            alarmsList.SelectedIndexChanged += (_, _) =>
+            {
+                acknowledgeButton.Enabled =
+                    alarmsList.SelectedItems.Count == 1 &&
+                    alarmsList.SelectedItems[0].Tag is ActiveAlarmRecord alarm &&
+                    !alarm.IsAcknowledged;
+            };
+            acknowledgeButton.Click += (_, _) =>
+            {
+                if (alarmsList.SelectedItems.Count == 1 &&
+                    alarmsList.SelectedItems[0].Tag is ActiveAlarmRecord alarm &&
+                    !alarm.IsAcknowledged)
+                {
+                    _messageBus.Publish(new AlarmAcknowledgedMessage(
+                        alarm.AlarmId,
+                        alarm.DeviceId,
+                        DateTime.Now));
+                    acknowledgeButton.Enabled = false;
+                }
+            };
             reportButton.Click += (_, _) =>
             {
                 if (_eventHistoryNavigationButton is not null)
@@ -3253,17 +3373,64 @@ namespace Roundtable_Hold_SCADA_HMI
                     48,
                     Math.Max(0, outerPanel.ClientSize.Width - 24),
                     Math.Max(0, outerPanel.ClientSize.Height - reportButton.Height - 76));
-                ResizeOverviewEventColumns(alarmsList);
+                ResizeActiveAlarmColumns(alarmsList);
 
                 reportButton.Left = 18;
+                acknowledgeButton.Left = 18;
+                reportButton.Left = outerPanel.ClientSize.Width - reportButton.Width - 18;
 
                 reportButton.Top =
                     outerPanel.ClientSize.Height -
                     reportButton.Height -
                     14;
+                acknowledgeButton.Top = reportButton.Top + 3;
             };
 
             return outerPanel;
+        }
+
+        private ListView CreateActiveAlarmsList()
+        {
+            ListView list = new()
+            {
+                View = View.Details,
+                FullRowSelect = true,
+                GridLines = true,
+                HeaderStyle = ColumnHeaderStyle.Nonclickable,
+                HideSelection = false,
+                BackColor = Color.FromArgb(10, 25, 33),
+                ForeColor = _primaryTextColor,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Segoe UI", 8F),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
+            };
+            list.Columns.Add("TIME", 72);
+            list.Columns.Add("SOURCE", 100);
+            list.Columns.Add("SEVERITY", 82);
+            list.Columns.Add("STATE", 112);
+            list.Columns.Add("ALARM", 320);
+            list.Resize += (_, _) => ResizeActiveAlarmColumns(list);
+            return list;
+        }
+
+        private static void ResizeActiveAlarmColumns(ListView list)
+        {
+            if (list.Columns.Count != 5)
+            {
+                return;
+            }
+
+            list.Columns[0].Width = 72;
+            list.Columns[1].Width = Math.Min(110, Math.Max(80, list.ClientSize.Width / 6));
+            list.Columns[2].Width = 82;
+            list.Columns[3].Width = 112;
+            list.Columns[4].Width = Math.Max(
+                80,
+                list.ClientSize.Width -
+                list.Columns[0].Width -
+                list.Columns[1].Width -
+                list.Columns[2].Width -
+                list.Columns[3].Width - 8);
         }
 
         // =========================================================
@@ -3473,6 +3640,7 @@ namespace Roundtable_Hold_SCADA_HMI
             Label DatabaseTelemetry,
             Label DatabaseAlarms,
             Label DatabaseCommands,
+            Label DatabaseLastBackup,
             Dictionary<string, TelemetryTrendChart> ActivityCharts,
             Dictionary<string, List<TelemetryTrendSample>> ActivitySamples);
 

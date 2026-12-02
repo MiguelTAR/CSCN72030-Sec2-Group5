@@ -246,13 +246,15 @@ public sealed class GideonLibrarySystem : IDeviceModule, IDeviceCommandTarget
                 DeviceName,
                 alarm.DeviceId,
                 alarm.Message,
-                DateTime.Now));
+                DateTime.Now,
+                $"{alarm.DeviceId}|{alarm.Severity}"));
         }
 
         foreach (LibraryAlarm alarm in newAlarms)
         {
             _messageBus.Publish(new AlarmRaisedMessage
             {
+                AlarmId = $"{alarm.DeviceId}|{alarm.Severity}",
                 DeviceId = DeviceId,
                 DeviceName = DeviceName,
                 Severity = alarm.Severity.ToString(),

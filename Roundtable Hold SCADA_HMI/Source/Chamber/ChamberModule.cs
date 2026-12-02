@@ -497,8 +497,12 @@ public sealed class ChamberModule : IDeviceModule, IDeviceCommandTarget
         _messageBus.Publish(new TelemetryUpdatedMessage(telemetry));
 
         bool publishAlarm;
+        bool clearAlarm;
         lock (_sync)
         {
+            clearAlarm =
+                _lastAlarmStatus is DeviceStatus.Warning or DeviceStatus.Critical &&
+                telemetry.Status == DeviceStatus.Normal;
             publishAlarm = telemetry.Status is DeviceStatus.Warning or DeviceStatus.Critical &&
                            telemetry.Status != _lastAlarmStatus;
             _lastAlarmStatus = telemetry.Status is DeviceStatus.Warning or DeviceStatus.Critical
@@ -506,10 +510,22 @@ public sealed class ChamberModule : IDeviceModule, IDeviceCommandTarget
                 : DeviceStatus.Normal;
         }
 
+        if (clearAlarm)
+        {
+            _messageBus.Publish(new AlarmClearedMessage(
+                DeviceId,
+                DeviceName,
+                "Chamber status",
+                "Chamber telemetry returned to normal.",
+                telemetry.Timestamp,
+                $"{DeviceId}:status"));
+        }
+
         if (publishAlarm)
         {
             _messageBus.Publish(new AlarmRaisedMessage
             {
+                AlarmId = $"{DeviceId}:status",
                 DeviceId = DeviceId,
                 DeviceName = DeviceName,
                 Severity = telemetry.Status.ToString(),

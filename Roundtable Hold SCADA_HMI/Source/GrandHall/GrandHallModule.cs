@@ -157,6 +157,7 @@ public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
                     _smokeAlarmActive = true;
                     smokeAlarm = new AlarmRaisedMessage
                     {
+                        AlarmId = $"{DeviceId}:status",
                         DeviceId = DeviceId,
                         DeviceName = DeviceName,
                         Severity = _smokeLevelPpm >= SmokeThresholds.CriticalPpm
@@ -174,7 +175,8 @@ public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
                         DeviceName,
                         "Smoke threshold",
                         $"Smoke level returned to normal: {_smokeLevelPpm} ppm.",
-                        DateTime.Now);
+                        DateTime.Now,
+                        $"{DeviceId}:status");
                 }
             }
         }
@@ -409,6 +411,7 @@ public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
         {
             _messageBus.Publish(new AlarmRaisedMessage
             {
+                AlarmId = $"{DeviceId}:status",
                 DeviceId = DeviceId,
                 DeviceName = DeviceName,
                 Severity = telemetry.Status.ToString(),

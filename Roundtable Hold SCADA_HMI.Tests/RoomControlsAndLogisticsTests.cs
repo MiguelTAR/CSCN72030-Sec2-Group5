@@ -222,6 +222,8 @@ public sealed class RoomControlsAndLogisticsTests
             Assert.Contains(clearedAlarms, alarm =>
                 alarm.DeviceId == library.DeviceId &&
                 alarm.Description.Contains("Smoke level is Critical", StringComparison.Ordinal));
+            Assert.Contains(clearedAlarms, cleared =>
+                raisedAlarms.Any(raised => raised.AlarmId == cleared.AlarmId));
             Assert.Equal("Normal", GetMetric(library.GetTelemetry(), "Smoke status").Value);
         }
         finally
@@ -268,6 +270,8 @@ public sealed class RoomControlsAndLogisticsTests
             Assert.Contains(clearedAlarms, alarm =>
                 alarm.DeviceId == forge.DeviceId &&
                 alarm.Description.Contains("Smoke level normalized", StringComparison.Ordinal));
+            Assert.Contains(clearedAlarms, cleared =>
+                raisedAlarms.Any(raised => raised.AlarmId == cleared.AlarmId));
             Assert.Equal("Normal", GetMetric(forge.GetTelemetry(), "Smoke status").Value);
         }
         finally

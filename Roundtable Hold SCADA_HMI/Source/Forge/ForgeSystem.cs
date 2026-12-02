@@ -581,8 +581,29 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
         string currentStatus,
         string value)
     {
-        if (currentStatus == previousStatus ||
-            (currentStatus != "Warning" && currentStatus != "Critical"))
+        if (currentStatus == previousStatus)
+        {
+            return;
+        }
+
+        string alarmId = $"{DeviceId}:{metric}";
+        if (currentStatus == "Normal")
+        {
+            if (previousStatus is "Warning" or "Critical")
+            {
+                _messageBus.Publish(new AlarmClearedMessage(
+                    DeviceId,
+                    DeviceName,
+                    metric,
+                    $"{metric} returned to normal: {value}.",
+                    DateTime.Now,
+                    alarmId));
+            }
+
+            return;
+        }
+
+        if (currentStatus is not ("Warning" or "Critical"))
         {
             return;
         }
@@ -595,6 +616,7 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
 
         _messageBus.Publish(new AlarmRaisedMessage
         {
+            AlarmId = alarmId,
             DeviceId = DeviceId,
             DeviceName = DeviceName,
             Severity = currentStatus,
@@ -621,13 +643,15 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
                 currentStatus == DeviceStatus.Normal
                     ? $"Smoke level normalized to {_smokeLevelPpm} ppm."
                     : $"Smoke severity changed to {currentStatus} at {_smokeLevelPpm} ppm.",
-                DateTime.Now));
+                DateTime.Now,
+                $"{DeviceId}:smoke"));
         }
 
         if (currentStatus is DeviceStatus.Warning or DeviceStatus.Critical)
         {
             _messageBus.Publish(new AlarmRaisedMessage
             {
+                AlarmId = $"{DeviceId}:smoke",
                 DeviceId = DeviceId,
                 DeviceName = DeviceName,
                 Severity = currentStatus.ToString(),

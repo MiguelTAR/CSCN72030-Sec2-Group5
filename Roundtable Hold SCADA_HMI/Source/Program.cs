@@ -20,8 +20,16 @@ namespace Roundtable_Hold_SCADA_HMI
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "RoundtableHold");
             string databasePath = Path.Combine(dataDirectory, "events.db");
+            SQLiteEventRepositoryOptions databaseOptions = new()
+            {
+                BackupDirectory = Path.Combine(dataDirectory, "Database", "backup"),
+                EventRetention = TimeSpan.FromDays(30),
+                BackupRetention = TimeSpan.FromDays(30),
+                BackupInterval = TimeSpan.FromDays(7),
+                MaintenanceInterval = TimeSpan.FromDays(1)
+            };
             await using SQLiteEventRepository eventRepository =
-                new(databasePath);
+                new(databasePath, databaseOptions);
             DashboardForm dashboard = new DashboardForm(bus, eventRepository);
 
             using ForgeSystem forge = new(bus);

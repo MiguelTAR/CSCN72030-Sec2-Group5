@@ -5,4 +5,5 @@ public sealed record AlarmClearedMessage(
     string DeviceName,
     string AlarmName,
     string Description,
-    DateTime Timestamp);
+    DateTime Timestamp,
+    string AlarmId = "");
