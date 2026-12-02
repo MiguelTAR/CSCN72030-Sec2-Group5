@@ -81,6 +81,8 @@ namespace Roundtable_Hold_SCADA_HMI
         // Left-side navigation area.
         private Panel _sidebarPanel = null!;
 
+        private Image? _sidebarArtwork;
+
         // Main application content area.
         private Panel _contentPanel = null!;
 
@@ -352,6 +354,20 @@ namespace Roundtable_Hold_SCADA_HMI
                 Padding = new Padding(15, 24, 15, 15)
             };
 
+            TableLayoutPanel sidebarLayout = new()
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                BackColor = Color.Transparent
+            };
+            sidebarLayout.ColumnStyles.Add(
+                new ColumnStyle(SizeType.Percent, 100F));
+            sidebarLayout.RowStyles.Add(
+                new RowStyle(SizeType.Percent, 100F));
+            sidebarLayout.RowStyles.Add(
+                new RowStyle(SizeType.Absolute, 160F));
+
             // Holds all navigation buttons vertically.
             FlowLayoutPanel navigationPanel =
                 new FlowLayoutPanel
@@ -362,6 +378,57 @@ namespace Roundtable_Hold_SCADA_HMI
                     AutoScroll = true,
                     BackColor = Color.Transparent
                 };
+
+            string artworkPath = Path.Combine(
+                AppContext.BaseDirectory,
+                "Assets",
+                "ErdtreeSidebar.png");
+            _sidebarArtwork = LoadSidebarArtwork(artworkPath);
+
+            PictureBox artwork = new()
+            {
+                Dock = DockStyle.Fill,
+                Image = _sidebarArtwork,
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BackColor = _panelColor,
+                AccessibleName = "Golden tree above the ruins",
+                TabStop = false
+            };
+            Label artworkCaption = new()
+            {
+                Dock = DockStyle.Fill,
+                Text = "ROUNDTABLE HOLD",
+                TextAlign = ContentAlignment.MiddleCenter,
+                ForeColor = _goldColor,
+                BackColor = _panelColor,
+                Font = new Font("Segoe UI", 8F, FontStyle.Bold)
+            };
+            TableLayoutPanel artworkContent = new()
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                BackColor = _panelColor,
+                Padding = new Padding(2)
+            };
+            artworkContent.ColumnStyles.Add(
+                new ColumnStyle(SizeType.Percent, 100F));
+            artworkContent.RowStyles.Add(
+                new RowStyle(SizeType.Percent, 100F));
+            artworkContent.RowStyles.Add(
+                new RowStyle(SizeType.Absolute, 22F));
+            artworkContent.Controls.Add(artwork, 0, 0);
+            artworkContent.Controls.Add(artworkCaption, 0, 1);
+
+            Panel artworkFrame = new()
+            {
+                Dock = DockStyle.Fill,
+                BackColor = _goldColor,
+                Padding = new Padding(1),
+                Margin = new Padding(0, 12, 0, 0),
+                AccessibleName = "Roundtable Hold artwork"
+            };
+            artworkFrame.Controls.Add(artworkContent);
 
             Button overviewButton =
                 CreateNavigationButton(
@@ -419,10 +486,18 @@ namespace Roundtable_Hold_SCADA_HMI
             navigationPanel.Controls.Add(eventHistoryButton);
             navigationPanel.Controls.Add(systemButton);
 
-            _sidebarPanel.Controls.Add(navigationPanel);
+            sidebarLayout.Controls.Add(navigationPanel, 0, 0);
+            sidebarLayout.Controls.Add(artworkFrame, 0, 1);
+            _sidebarPanel.Controls.Add(sidebarLayout);
 
             // Highlight Overview when the application opens.
             SelectNavigationButton(overviewButton);
+        }
+
+        private static Image LoadSidebarArtwork(string imagePath)
+        {
+            using Image source = Image.FromFile(imagePath);
+            return new Bitmap(source);
         }
 
 
@@ -3570,6 +3645,8 @@ namespace Roundtable_Hold_SCADA_HMI
             object? sender,
             FormClosingEventArgs e)
         {
+            _sidebarArtwork?.Dispose();
+            _sidebarArtwork = null;
             _overviewActivityTimer?.Stop();
             _overviewActivityTimer?.Dispose();
             _overviewActivityTimer = null;
