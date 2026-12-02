@@ -81,6 +81,8 @@ namespace Roundtable_Hold_SCADA_HMI
         // Left-side navigation area.
         private Panel _sidebarPanel = null!;
 
+        private Image? _sidebarArtwork;
+
         // Main application content area.
         private Panel _contentPanel = null!;
 
@@ -344,7 +346,13 @@ namespace Roundtable_Hold_SCADA_HMI
 
         private void BuildSidebar()
         {
-            _sidebarPanel = new Panel
+            string artworkPath = Path.Combine(
+                AppContext.BaseDirectory,
+                "Assets",
+                "ErdtreeSidebar.png");
+            _sidebarArtwork = LoadSidebarArtwork(artworkPath);
+
+            _sidebarPanel = new SidebarArtworkPanel(_sidebarArtwork)
             {
                 Dock = DockStyle.Left,
                 Width = 230,
@@ -425,6 +433,12 @@ namespace Roundtable_Hold_SCADA_HMI
             SelectNavigationButton(overviewButton);
         }
 
+        private static Image LoadSidebarArtwork(string imagePath)
+        {
+            using Image source = Image.FromFile(imagePath);
+            return new Bitmap(source);
+        }
+
 
         // Creates one consistently styled navigation button.
         private Button CreateNavigationButton(
@@ -442,7 +456,7 @@ namespace Roundtable_Hold_SCADA_HMI
                 TextAlign = ContentAlignment.MiddleLeft,
                 Cursor = Cursors.Hand,
                 ForeColor = _primaryTextColor,
-                BackColor = _sidebarColor,
+                BackColor = Color.Transparent,
                 Font = new Font(
                     "Segoe UI",
                     10.5F
@@ -471,7 +485,7 @@ namespace Roundtable_Hold_SCADA_HMI
             if (_selectedNavigationButton != null)
             {
                 _selectedNavigationButton.BackColor =
-                    _sidebarColor;
+                    Color.Transparent;
 
                 _selectedNavigationButton.ForeColor =
                     _primaryTextColor;
@@ -3570,6 +3584,8 @@ namespace Roundtable_Hold_SCADA_HMI
             object? sender,
             FormClosingEventArgs e)
         {
+            _sidebarArtwork?.Dispose();
+            _sidebarArtwork = null;
             _overviewActivityTimer?.Stop();
             _overviewActivityTimer?.Dispose();
             _overviewActivityTimer = null;
@@ -3582,6 +3598,45 @@ namespace Roundtable_Hold_SCADA_HMI
             }
 
             _subscriptions.Clear();
+        }
+
+        private sealed class SidebarArtworkPanel : Panel
+        {
+            private readonly Image _artwork;
+
+            public SidebarArtworkPanel(Image artwork)
+            {
+                _artwork = artwork;
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+            }
+
+            protected override void OnPaintBackground(PaintEventArgs e)
+            {
+                base.OnPaintBackground(e);
+                if (ClientSize.Width <= 0 || ClientSize.Height <= 0)
+                {
+                    return;
+                }
+
+                float scale = Math.Max(
+                    (float)ClientSize.Width / _artwork.Width,
+                    (float)ClientSize.Height / _artwork.Height);
+                float imageWidth = _artwork.Width * scale;
+                float imageHeight = _artwork.Height * scale;
+                float imageLeft = ClientSize.Width / 2F - imageWidth * 0.7F;
+                float imageTop = (ClientSize.Height - imageHeight) / 2F;
+
+                e.Graphics.DrawImage(
+                    _artwork,
+                    imageLeft,
+                    imageTop,
+                    imageWidth,
+                    imageHeight);
+                using SolidBrush overlay = new(
+                    Color.FromArgb(185, 8, 18, 24));
+                e.Graphics.FillRectangle(overlay, ClientRectangle);
+            }
         }
 
         private sealed record RoomPageControls(
