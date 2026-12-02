@@ -8,7 +8,6 @@ using System.Globalization;
 using System;
 using System.Drawing;
 using System.Reflection;
-using System.Text;
 using System.Windows.Forms;
 using System.Windows.Forms.DataVisualization.Charting;
 
@@ -2332,37 +2331,27 @@ namespace Roundtable_Hold_SCADA_HMI
 
         private async Task ExportEventHistoryAsync(EventHistoryPageControls page)
         {
-            using SaveFileDialog dialog = new()
-            {
-                Filter = "CSV files (*.csv)|*.csv",
-                DefaultExt = "csv",
-                AddExtension = true,
-                FileName = $"roundtable-events-{DateTime.Now:yyyyMMdd-HHmmss}.csv"
-            };
-            if (dialog.ShowDialog(this) != DialogResult.OK)
-            {
-                return;
-            }
-
             try
             {
                 IReadOnlyList<EventHistoryRecord> records =
                     await _eventRepository.GetEventsAsync(
                         BuildEventHistoryFilter(page, 100000));
-                string csv = EventHistoryCsvFormatter.Format(records);
-                await File.WriteAllTextAsync(
-                    dialog.FileName,
-                    csv,
-                    Encoding.UTF8);
+                string filePath = await EventHistoryCsvExporter.ExportAsync(
+                    records,
+                    EventHistoryCsvExporter.GetExportDirectory());
                 if (!page.Status.IsDisposed)
                 {
-                    page.Status.Text = $"Exported {records.Count} event record(s).";
+                    page.Status.Text =
+                        $"Exported {records.Count} event record(s) to " +
+                        $"Exported Files\\{Path.GetFileName(filePath)}.";
                     page.Status.ForeColor = Color.MediumSeaGreen;
                 }
             }
             catch (Exception exception) when (
                 IsDatabaseOperationError(exception) ||
-                exception is IOException or UnauthorizedAccessException)
+                exception is IOException or UnauthorizedAccessException or
+                    System.Security.SecurityException or ArgumentException or
+                    NotSupportedException)
             {
                 if (!page.Status.IsDisposed)
                 {
