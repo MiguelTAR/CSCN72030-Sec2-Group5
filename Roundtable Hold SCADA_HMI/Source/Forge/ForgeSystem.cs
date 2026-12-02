@@ -10,6 +10,7 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
 {
     private readonly IMessageBus _messageBus;
     private readonly object _sync = new();
+    private readonly RoomControlState _roomControls = new();
     private readonly IDisposable _deliverySubscription;
     private readonly HashSet<Guid> _processedDeliveries = new();
     private string[] _csvLines = Array.Empty<string>();
@@ -18,7 +19,9 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
     private bool _manualMode;
     private bool _hasValidData;
     private int _ironInventory;
+    private int _smokeLevelPpm;
     private string _ironInventoryStatus = "Normal";
+    private DeviceStatus _smokeStatus = DeviceStatus.Normal;
     private System.Threading.Timer? _timer;
     private string _dataError = "Waiting for data";
 
@@ -80,7 +83,9 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
             _currentRow = 1;
             _dataError = "Forge CSV is unavailable";
             _ironInventory = Config.InitialIronInventory;
+            _smokeLevelPpm = 0;
             _ironInventoryStatus = "Normal";
+            _smokeStatus = DeviceStatus.Normal;
             _processedDeliveries.Clear();
             TargetTemperature = null;
             ProductionStatus = "stopped";
@@ -159,10 +164,16 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
             string summary = string.IsNullOrEmpty(_dataError)
                 ? $"Temperature: {Temperature}C{target} | Fuel Level: {FuelLevel}% | " +
                   $"Equipment Health: {EquipmentHealth}% | " +
-                  $"Production Status: {FormatProductionStatus(ProductionStatus)}"
+                  $"Production Status: {FormatProductionStatus(ProductionStatus)} | " +
+                  $"Smoke: {_smokeLevelPpm} ppm | Door: {_roomControls.DoorState} | " +
+                  $"Lighting: {(_roomControls.LightingOn ? "On" : "Off")} | " +
+                  $"Iron: {GetIronWeightKg()} kg"
                 : $"{_dataError} | Temperature: {Temperature}C{target} | " +
                   $"Fuel Level: {FuelLevel}% | Equipment Health: {EquipmentHealth}% | " +
-                  $"Production Status: {FormatProductionStatus(ProductionStatus)}";
+                  $"Production Status: {FormatProductionStatus(ProductionStatus)} | " +
+                  $"Smoke: {_smokeLevelPpm} ppm | Door: {_roomControls.DoorState} | " +
+                  $"Lighting: {(_roomControls.LightingOn ? "On" : "Off")} | " +
+                  $"Iron: {GetIronWeightKg()} kg";
 
             return new DeviceTelemetry
             {
@@ -208,26 +219,42 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
                             _ironInventory.ToString(),
                             "units",
                             null,
-                            _ironInventory < Config.IronLowStockThreshold
+                            IsLowStock()
                                 ? DeviceStatus.Warning
                                 : Status),
                         new(
                             "Iron weight",
-                            (_ironInventory * Config.IronWeightPerUnitKg).ToString(),
+                            GetIronWeightKg().ToString(),
                             "kg",
                             null,
-                            Status),
+                            IsLowStock() ? DeviceStatus.Warning : Status),
                         new(
                             "Inventory status",
-                            _ironInventoryStatus == "Warning" ? "LOW STOCK" : "Normal",
+                            IsLowStock() ? "LOW STOCK" : "Normal",
                             string.Empty,
                             null,
                             Status == DeviceStatus.Offline
                                 ? DeviceStatus.Offline
-                                : _ironInventoryStatus == "Warning"
+                                : IsLowStock()
                                     ? DeviceStatus.Warning
-                                    : DeviceStatus.Normal)
+                                    : DeviceStatus.Normal),
+                        new(
+                            "Smoke level",
+                            _smokeLevelPpm.ToString(CultureInfo.InvariantCulture),
+                            "ppm",
+                            null,
+                            Status == DeviceStatus.Offline
+                                ? DeviceStatus.Offline
+                                : _smokeStatus),
+                        new(
+                            "Smoke status",
+                            _smokeStatus.ToString(),
+                            string.Empty,
+                            null,
+                            _smokeStatus)
                     }
+                    .Concat(_roomControls.CreateMetrics(Status))
+                    .ToArray()
                     : Array.Empty<TelemetryMetric>(),
                 Timestamp = DateTime.Now
             };
@@ -284,7 +311,10 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
                 fuelLevel is < 0 or > 100 ||
                 equipmentHealth is < 0 or > 100 ||
                 values[3].Trim() is not
-                    ("stopped" or "active" or "paused" or "completed" or "emergency_stopped"))
+                    ("stopped" or "active" or "paused" or "completed" or "emergency_stopped") ||
+                values.Length < 5 ||
+                !int.TryParse(values[4], out int smokeLevelPpm) ||
+                smokeLevelPpm is < 0 or > 1000)
             {
                 _dataError = "Invalid Forge CSV row";
                 Status = DeviceStatus.Offline;
@@ -297,6 +327,7 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
             Temperature = temperature;
             FuelLevel = fuelLevel;
             EquipmentHealth = equipmentHealth;
+            _smokeLevelPpm = smokeLevelPpm;
             if (!_manualMode)
             {
                 ProductionStatus = values[3].Trim();
@@ -325,6 +356,7 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
             string previousFuelLevelStatus = _fuelLevelStatus;
             string previousEquipmentHealthStatus = _equipmentHealthStatus;
             string previousInventoryStatus = _ironInventoryStatus;
+            DeviceStatus previousSmokeStatus = _smokeStatus;
 
             _temperatureStatus = Temperature >= Config.TempCritical
                 ? "Critical"
@@ -343,9 +375,10 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
                 : EquipmentHealth <= Config.HealthWarning
                     ? "Warning"
                     : "Normal";
-            _ironInventoryStatus = _ironInventory < Config.IronLowStockThreshold
+            _ironInventoryStatus = IsLowStock()
                 ? "Warning"
                 : "Normal";
+            _smokeStatus = SmokeThresholds.GetStatus(_smokeLevelPpm);
 
             PublishThresholdAlarm(
                 "Temperature",
@@ -366,18 +399,21 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
                 "Iron Inventory",
                 previousInventoryStatus,
                 _ironInventoryStatus,
-                $"{_ironInventory} units");
+                $"{GetIronWeightKg()} kg");
+            PublishSmokeTransition(previousSmokeStatus, _smokeStatus);
 
             if (_temperatureStatus == "Critical" ||
                 _fuelLevelStatus == "Critical" ||
-                _equipmentHealthStatus == "Critical")
+                _equipmentHealthStatus == "Critical" ||
+                _smokeStatus == DeviceStatus.Critical)
             {
                 Status = DeviceStatus.Critical;
             }
             else if (_temperatureStatus == "Warning" ||
                      _fuelLevelStatus == "Warning" ||
                      _equipmentHealthStatus == "Warning" ||
-                     _ironInventoryStatus == "Warning")
+                     _ironInventoryStatus == "Warning" ||
+                     _smokeStatus == DeviceStatus.Warning)
             {
                 Status = DeviceStatus.Warning;
             }
@@ -396,7 +432,17 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
         bool publishTelemetry = false;
         lock (_sync)
         {
-            if (command.CommandName == "Set Target Temperature")
+            if (_roomControls.TryExecuteCommand(command.CommandName, out string roomControlResult))
+            {
+                if (!_hasValidData)
+                {
+                    return CreateCommandResult(command, false, "Failure: Forge is offline.");
+                }
+
+                result = roomControlResult;
+                publishTelemetry = true;
+            }
+            else if (command.CommandName == "Set Target Temperature")
             {
                 if (!int.TryParse(
                         command.Parameter,
@@ -480,7 +526,7 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
 
     private void HandleInventoryDelivery(InventoryDeliveryCompletedMessage delivery)
     {
-        if (delivery.SourceDeviceId != "HALL-001" ||
+        if (delivery.SourceDeviceId != "CHAMBER-001" ||
             delivery.DeliveryId == Guid.Empty ||
             delivery.Quantity <= 0)
         {
@@ -496,7 +542,7 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
             }
 
             _ironInventory = checked(_ironInventory + delivery.Quantity);
-            _ironInventoryStatus = _ironInventory < Config.IronLowStockThreshold
+            _ironInventoryStatus = IsLowStock()
                 ? "Warning"
                 : "Normal";
             PublishThresholdAlarm(
@@ -556,6 +602,46 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
             Timestamp = DateTime.Now
         });
     }
+
+    private void PublishSmokeTransition(
+        DeviceStatus previousStatus,
+        DeviceStatus currentStatus)
+    {
+        if (previousStatus == currentStatus)
+        {
+            return;
+        }
+
+        if (previousStatus is DeviceStatus.Warning or DeviceStatus.Critical)
+        {
+            _messageBus.Publish(new AlarmClearedMessage(
+                DeviceId,
+                DeviceName,
+                $"Smoke {previousStatus}",
+                currentStatus == DeviceStatus.Normal
+                    ? $"Smoke level normalized to {_smokeLevelPpm} ppm."
+                    : $"Smoke severity changed to {currentStatus} at {_smokeLevelPpm} ppm.",
+                DateTime.Now));
+        }
+
+        if (currentStatus is DeviceStatus.Warning or DeviceStatus.Critical)
+        {
+            _messageBus.Publish(new AlarmRaisedMessage
+            {
+                DeviceId = DeviceId,
+                DeviceName = DeviceName,
+                Severity = currentStatus.ToString(),
+                Description = $"Smoke level is {currentStatus}: {_smokeLevelPpm} ppm.",
+                Timestamp = DateTime.Now
+            });
+        }
+    }
+
+    private int GetIronWeightKg() =>
+        checked(_ironInventory * Config.IronWeightPerUnitKg);
+
+    private bool IsLowStock() =>
+        GetIronWeightKg() < Config.IronLowStockThresholdKg;
 
     private void PublishTelemetry()
     {

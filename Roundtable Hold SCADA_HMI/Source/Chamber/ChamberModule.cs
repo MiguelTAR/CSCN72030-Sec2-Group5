@@ -6,26 +6,67 @@ using Roundtable_Hold_SCADA_HMI.Source.Models;
 
 namespace Roundtable_Hold_SCADA_HMI.Source.Chamber;
 
-public sealed class ChamberModule : IDeviceModule
+public sealed class ChamberModule : IDeviceModule, IDeviceCommandTarget
 {
     private const int PollIntervalSeconds = 3;
+    private const int DeliveryQuantity = 10;
     private readonly IMessageBus _messageBus;
     private readonly object _sync = new();
+    private readonly RoomControlState _roomControls = new();
+    private readonly Queue<PendingDelivery> _pendingDeliveries = new();
+    private readonly HashSet<Guid> _receivedDeliveryIds = new();
+    private readonly HashSet<Guid> _completedDeliveryIds = new();
     private string[] _records = Array.Empty<string>();
     private int _nextRecord = 1;
     private System.Threading.Timer? _timer;
+    private System.Threading.Timer? _conveyorTimer;
     private int _occupancy;
     private decimal _temperature;
     private int _recoveryProgress;
+    private int _deliveriesCompleted;
     private string _lifeSupport = "Unknown";
     private string _connection = "Offline";
     private string _dataError = "Waiting for Chamber data";
     private DeviceStatus _status = DeviceStatus.Offline;
     private DeviceStatus _lastAlarmStatus = DeviceStatus.Normal;
+    private string? _lastDeliveryId;
+    private bool _conveyorRunning;
     private bool _hasValidData;
 
     public string DeviceId => "CHAMBER-001";
     public string DeviceName => "Fia's Chamber";
+    public bool ConveyorRunning
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _conveyorRunning;
+            }
+        }
+    }
+
+    public int DeliveriesCompleted
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _deliveriesCompleted;
+            }
+        }
+    }
+
+    public int PendingDeliveryCount
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _pendingDeliveries.Count;
+            }
+        }
+    }
 
     public DeviceStatus Status
     {
@@ -116,6 +157,12 @@ public sealed class ChamberModule : IDeviceModule
     {
         _timer?.Dispose();
         _timer = null;
+        lock (_sync)
+        {
+            _conveyorRunning = false;
+            _conveyorTimer?.Dispose();
+            _conveyorTimer = null;
+        }
     }
 
     public DeviceTelemetry GetTelemetry()
@@ -162,15 +209,51 @@ public sealed class ChamberModule : IDeviceModule
                         "CSV simulation",
                         string.Empty,
                         null,
+                        DeviceStatus.Normal),
+                    new(
+                        "Conveyor",
+                        _conveyorRunning ? "Running" : "Stopped",
+                        string.Empty,
+                        null,
+                        _status == DeviceStatus.Offline
+                            ? DeviceStatus.Offline
+                            : DeviceStatus.Normal),
+                    new(
+                        "Delivery count",
+                        _deliveriesCompleted.ToString(CultureInfo.InvariantCulture),
+                        string.Empty,
+                        null,
+                        DeviceStatus.Normal),
+                    new(
+                        "Pending deliveries",
+                        _pendingDeliveries.Count.ToString(CultureInfo.InvariantCulture),
+                        string.Empty,
+                        null,
+                        _pendingDeliveries.Count > 0
+                            ? DeviceStatus.Warning
+                            : DeviceStatus.Normal),
+                    new(
+                        "Last delivery ID",
+                        _lastDeliveryId ?? "None",
+                        string.Empty,
+                        null,
                         DeviceStatus.Normal)
                 }
+                .Concat(_roomControls.CreateMetrics(_status))
+                .ToArray()
                 : Array.Empty<TelemetryMetric>();
 
             string summary = _hasValidData
                 ? $"Occupancy: {(_occupancy == 1 ? "Occupied" : "Vacant")} | " +
                   $"Temperature: {_temperature.ToString("0.#", CultureInfo.InvariantCulture)}C | " +
                   $"Recovery: {_recoveryProgress}% | Life Support: {_lifeSupport} | " +
-                  $"Connection: {_connection} | Data Source: CSV simulation"
+                  $"Connection: {_connection} | Data Source: CSV simulation | " +
+                  $"Door: {_roomControls.DoorState} | " +
+                  $"Lighting: {(_roomControls.LightingOn ? "On" : "Off")} | " +
+                  $"Conveyor: {(_conveyorRunning ? "Running" : "Stopped")} | " +
+                  $"Deliveries: {_deliveriesCompleted} | " +
+                  $"Pending deliveries: {_pendingDeliveries.Count} | " +
+                  $"Last delivery ID: {_lastDeliveryId ?? "None"}"
                 : _dataError;
 
             return new DeviceTelemetry
@@ -183,6 +266,113 @@ public sealed class ChamberModule : IDeviceModule
                 Timestamp = DateTime.Now
             };
         }
+    }
+
+    public CommandResultMessage HandleCommand(DeviceCommandMessage command)
+    {
+            ArgumentNullException.ThrowIfNull(command);
+
+            string result;
+            bool publishTelemetry = false;
+            lock (_sync)
+            {
+                if (!_hasValidData || _connection != "Online")
+                {
+                    return CreateCommandResult(
+                        command,
+                        false,
+                        "Failure: Fia's Chamber is offline.");
+                }
+
+                if (_roomControls.TryExecuteCommand(command.CommandName, out string controlResult))
+                {
+                    result = controlResult;
+                    publishTelemetry = true;
+                }
+                else
+                {
+                    switch (command.CommandName)
+                    {
+                        case "Receive Delivery":
+                            PendingDelivery delivery = new(
+                                Guid.NewGuid(),
+                                DeliveryQuantity,
+                                DateTime.Now);
+                            _receivedDeliveryIds.Add(delivery.DeliveryId);
+                            _pendingDeliveries.Enqueue(delivery);
+                            result = $"Incoming delivery {delivery.DeliveryId} received.";
+                            publishTelemetry = true;
+                            break;
+                        case "Start Conveyor":
+                            if (!_conveyorRunning)
+                            {
+                                _conveyorRunning = true;
+                                _conveyorTimer = new System.Threading.Timer(
+                                    _ => ProcessNextDelivery(),
+                                    null,
+                                    TimeSpan.FromSeconds(5),
+                                    TimeSpan.FromSeconds(5));
+                            }
+
+                            result = _pendingDeliveries.Count > 0
+                                ? $"Conveyor running with {_pendingDeliveries.Count} pending delivery(s)."
+                                : "Conveyor running; awaiting incoming deliveries.";
+                            publishTelemetry = true;
+                            break;
+                        case "Stop Conveyor":
+                            _conveyorRunning = false;
+                            _conveyorTimer?.Dispose();
+                            _conveyorTimer = null;
+                            result = "Conveyor stopped.";
+                            publishTelemetry = true;
+                            break;
+                        default:
+                            return CreateCommandResult(
+                                command,
+                                false,
+                                $"Failure: Unknown Chamber command '{command.CommandName}'.");
+                    }
+                }
+            }
+
+            if (publishTelemetry)
+            {
+                PublishTelemetry();
+            }
+
+            return CreateCommandResult(command, true, result);
+        }
+
+        internal bool ProcessNextDelivery()
+        {
+            PendingDelivery? delivery;
+            lock (_sync)
+            {
+                if (!_conveyorRunning ||
+                    _connection != "Online" ||
+                    _pendingDeliveries.Count == 0)
+                {
+                    return false;
+                }
+
+                delivery = _pendingDeliveries.Dequeue();
+                if (!_receivedDeliveryIds.Contains(delivery.DeliveryId) ||
+                    !_completedDeliveryIds.Add(delivery.DeliveryId))
+                {
+                    return false;
+                }
+
+                _deliveriesCompleted++;
+                _lastDeliveryId = delivery.DeliveryId.ToString();
+            }
+
+            _messageBus.Publish(new InventoryDeliveryCompletedMessage(
+                delivery.DeliveryId,
+                DeviceId,
+                delivery.Quantity,
+                DateTime.Now));
+            PublishTelemetry();
+            return true;
     }
 
     private void ReadNextRecord(object? state)
@@ -328,4 +518,22 @@ public sealed class ChamberModule : IDeviceModule
             });
         }
     }
+
+    private static CommandResultMessage CreateCommandResult(
+        DeviceCommandMessage command,
+        bool success,
+        string result) =>
+        new()
+        {
+            DeviceId = command.TargetDeviceId,
+            CommandName = command.CommandName,
+            Success = success,
+            ResultMessage = result,
+            Timestamp = DateTime.Now
+        };
+
+    private sealed record PendingDelivery(
+        Guid DeliveryId,
+        int Quantity,
+        DateTime ReceivedAt);
 }

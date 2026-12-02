@@ -5,7 +5,7 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Library;
 public sealed class LibraryCsvSource
 {
     private const string Header =
-        "RowType,RecordValue,CorruptedValue,CapacityValue,IntegrityValue,ResearchStatus,BackupStatus,SourceAvailable";
+        "RowType,RecordValue,CorruptedValue,CapacityValue,IntegrityValue,ResearchStatus,BackupStatus,SourceAvailable,SmokePpm";
 
     private readonly string _path;
     private int _nextUpdate;
@@ -83,9 +83,9 @@ public sealed class LibraryCsvSource
         error = string.Empty;
         string[] values = line.Split(',');
 
-        if (values.Length != 8 || values[0].Trim() != rowType)
+        if (values.Length != 9 || values[0].Trim() != rowType)
         {
-            error = $"Invalid {rowType} row: expected 8 columns.";
+            error = $"Invalid {rowType} row: expected 9 columns.";
             return false;
         }
 
@@ -97,7 +97,9 @@ public sealed class LibraryCsvSource
             values[5].Trim() != research.ToString() ||
             !Enum.TryParse(values[6].Trim(), out BackupCondition backup) ||
             values[6].Trim() != backup.ToString() ||
-            !bool.TryParse(values[7], out bool available))
+            !bool.TryParse(values[7], out bool available) ||
+            !int.TryParse(values[8], NumberStyles.Integer, CultureInfo.InvariantCulture, out int smokePpm) ||
+            smokePpm is < 0 or > 1000)
         {
             error = $"Invalid {rowType} row: check numbers, statuses and true/false values.";
             return false;
@@ -110,7 +112,8 @@ public sealed class LibraryCsvSource
             integrity,
             research,
             backup,
-            available);
+            available,
+            smokePpm);
         return true;
     }
 }

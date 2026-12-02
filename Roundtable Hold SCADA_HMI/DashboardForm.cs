@@ -767,7 +767,7 @@ namespace Roundtable_Hold_SCADA_HMI
 
                 const int horizontalMargin = 18;
                 const int horizontalGap = 18;
-                const int nodeHeight = 82;
+                const int nodeHeight = 102;
                 const int hubHeight = 96;
                 int nodeWidth = Math.Min(
                     218,
@@ -905,11 +905,23 @@ namespace Roundtable_Hold_SCADA_HMI
                 Height = 20,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
+            Label summaryLabel = new()
+            {
+                AutoSize = false,
+                Text = "Waiting for telemetry",
+                ForeColor = _secondaryTextColor,
+                Font = new Font("Segoe UI", 7.5F),
+                Location = new Point(18, 77),
+                Height = 18,
+                AutoEllipsis = true,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
 
             node.Controls.Add(nameLabel);
             node.Controls.Add(deviceLabel);
             node.Controls.Add(statusIndicator);
             node.Controls.Add(statusLabel);
+            node.Controls.Add(summaryLabel);
 
             void ActivateNode()
             {
@@ -960,7 +972,8 @@ namespace Roundtable_Hold_SCADA_HMI
                 deviceId,
                 node,
                 statusLabel,
-                statusIndicator);
+                statusIndicator,
+                summaryLabel);
             _roomMapNodes[deviceId] = controls;
             return controls;
         }
@@ -977,13 +990,68 @@ namespace Roundtable_Hold_SCADA_HMI
             Color statusColor = GetStatusColor(telemetry.Status);
             node.Node.Tag = telemetry.Status;
             node.Node.AccessibleDescription =
-                $"{node.Node.AccessibleName}, current status: {telemetry.Status}. Activate to open its detail page.";
+                $"{node.Node.AccessibleName}, current status: {telemetry.Status}. " +
+                $"{BuildRoomMapSummary(telemetry)} Activate to open its detail page.";
             node.StatusLabel.Text = telemetry.Status.ToString().ToUpperInvariant();
             node.StatusLabel.ForeColor = statusColor;
             node.StatusIndicator.BackColor = statusColor;
+            node.SummaryLabel.Text = BuildRoomMapSummary(telemetry);
             node.Node.Invalidate();
             node.StatusIndicator.Invalidate();
             UpdateMapHubStatus();
+        }
+
+        private static string BuildRoomMapSummary(DeviceTelemetry telemetry)
+        {
+            IReadOnlyList<TelemetryMetric> metrics = telemetry.Metrics;
+            string Value(string name)
+            {
+                TelemetryMetric? metric = metrics.FirstOrDefault(
+                    candidate => candidate.Name.Equals(
+                        name,
+                        StringComparison.OrdinalIgnoreCase));
+                return metric is null
+                    ? string.Empty
+                    : $"{metric.Value}{(string.IsNullOrWhiteSpace(metric.Unit) ? string.Empty : $" {metric.Unit}")}";
+            }
+
+            List<string> values = new();
+            Add("Door");
+            Add("Lighting");
+            switch (telemetry.DeviceId)
+            {
+                case ForgeDeviceId:
+                    Add("Smoke level");
+                    Add("Iron weight");
+                    Add("Inventory status");
+                    break;
+                case ChamberDeviceId:
+                    Add("Conveyor");
+                    Add("Delivery count");
+                    Add("Pending deliveries");
+                    break;
+                case LibraryDeviceId:
+                    Add("Smoke level");
+                    Add("Smoke status");
+                    break;
+                case GrandHallDeviceId:
+                    Add("Smoke level");
+                    Add("Threat level");
+                    break;
+            }
+
+            return values.Count == 0
+                ? telemetry.Summary
+                : string.Join("  |  ", values);
+
+            void Add(string name)
+            {
+                string value = Value(name);
+                if (!string.IsNullOrEmpty(value))
+                {
+                    values.Add($"{name}: {value}");
+                }
+            }
         }
 
         private void UpdateMapHubStatus()
@@ -1378,14 +1446,9 @@ namespace Roundtable_Hold_SCADA_HMI
 
         private RoomOperationControls? CreateRoomOperationControls(string deviceId)
         {
-            if (deviceId is not (ForgeDeviceId or GrandHallDeviceId))
-            {
-                return null;
-            }
-
             Panel panel = new()
             {
-                Height = 122,
+                Height = 144,
                 BackColor = Color.FromArgb(18, 39, 49),
                 BorderStyle = BorderStyle.FixedSingle
             };
@@ -1408,13 +1471,20 @@ namespace Roundtable_Hold_SCADA_HMI
             FlowLayoutPanel actions = new()
             {
                 Location = new Point(10, 59),
-                Height = 48,
+                Height = 63,
                 WrapContents = true,
                 AutoScroll = true,
                 BackColor = Color.Transparent
             };
             Dictionary<string, (Label Label, string Caption)> valueLabels =
                 new(StringComparer.OrdinalIgnoreCase);
+
+            AddOperationValue(values, valueLabels, "Door", "Door", 120);
+            AddOperationValue(values, valueLabels, "Lighting", "Lighting", 120);
+            AddRoomCommandButton(actions, deviceId, "Open Door", "Open Door", 110);
+            AddRoomCommandButton(actions, deviceId, "Close Door", "Close Door", 110);
+            AddRoomCommandButton(actions, deviceId, "Lights On", "Lights On", 90);
+            AddRoomCommandButton(actions, deviceId, "Lights Off", "Lights Off", 90);
 
             if (deviceId == ForgeDeviceId)
             {
@@ -1423,6 +1493,9 @@ namespace Roundtable_Hold_SCADA_HMI
                 AddOperationValue(values, valueLabels, "Production", "Production", 150);
                 AddOperationValue(values, valueLabels, "Iron inventory", "Iron inventory", 160);
                 AddOperationValue(values, valueLabels, "Iron weight", "Iron weight", 130);
+                AddOperationValue(values, valueLabels, "Inventory status", "Inventory status", 160);
+                AddOperationValue(values, valueLabels, "Smoke level", "Smoke", 125);
+                AddOperationValue(values, valueLabels, "Smoke status", "Smoke status", 125);
 
                 TextBox targetInput = new()
                 {
@@ -1445,26 +1518,35 @@ namespace Roundtable_Hold_SCADA_HMI
                 AddRoomCommandButton(actions, deviceId, "Start Production", "Start Production", 145);
                 AddRoomCommandButton(actions, deviceId, "Stop Production", "Stop Production", 135);
             }
+            else if (deviceId == ChamberDeviceId)
+            {
+                AddOperationValue(values, valueLabels, "Conveyor", "Conveyor", 130);
+                AddOperationValue(values, valueLabels, "Delivery count", "Deliveries completed", 160);
+                AddOperationValue(values, valueLabels, "Pending deliveries", "Pending deliveries", 160);
+                AddOperationValue(values, valueLabels, "Last delivery ID", "Last delivery ID", 300);
+                AddRoomCommandButton(actions, deviceId, "Receive Delivery", "Receive Delivery", 135);
+                AddRoomCommandButton(actions, deviceId, "Start Conveyor", "Start Conveyor", 130);
+                AddRoomCommandButton(actions, deviceId, "Stop Conveyor", "Stop Conveyor", 125);
+            }
+            else if (deviceId == LibraryDeviceId)
+            {
+                AddOperationValue(values, valueLabels, "Smoke level", "Smoke", 125);
+                AddOperationValue(values, valueLabels, "Smoke status", "Smoke status", 125);
+            }
             else
             {
-                AddOperationValue(values, valueLabels, "Door", "Door", 120);
-                AddOperationValue(values, valueLabels, "Lighting", "Lighting", 130);
                 AddOperationValue(values, valueLabels, "Smoke level", "Smoke", 125);
-                AddOperationValue(values, valueLabels, "Conveyor", "Conveyor", 130);
-                AddOperationValue(values, valueLabels, "Delivery count", "Deliveries", 125);
-
-                AddRoomCommandButton(actions, deviceId, "Open Door", "Open Door", 115);
-                AddRoomCommandButton(actions, deviceId, "Close Door", "Close Door", 115);
-                AddRoomCommandButton(actions, deviceId, "Light On", "Light On", 100);
-                AddRoomCommandButton(actions, deviceId, "Light Off", "Light Off", 100);
-                AddRoomCommandButton(actions, deviceId, "Start Conveyor", "Start Conveyor", 135);
-                AddRoomCommandButton(actions, deviceId, "Stop Conveyor", "Stop Conveyor", 130);
+                AddOperationValue(values, valueLabels, "Threat level", "Threat", 125);
+                AddOperationValue(values, valueLabels, "Emergency", "Emergency", 125);
+                AddRoomCommandButton(actions, deviceId, "Activate Alert", "Activate Alert", 125);
+                AddRoomCommandButton(actions, deviceId, "Activate Emergency", "Activate Emergency", 150);
+                AddRoomCommandButton(actions, deviceId, "Reset Controls", "Reset Controls", 125);
             }
 
             Label feedback = new()
             {
                 AutoSize = false,
-                Location = new Point(12, 104),
+                Location = new Point(12, 124),
                 Size = new Size(500, 16),
                 Font = new Font("Segoe UI", 8F),
                 ForeColor = _secondaryTextColor,
@@ -2782,8 +2864,8 @@ namespace Roundtable_Hold_SCADA_HMI
             roomCards.Controls.Add(
                 CreateRoomStatusCard(
                     "Forge System",
-                    "Weapon Production",
-                    "Temperature: --\nFuel: --\nProduction: --",
+                    "Production, Inventory and Fire Protection",
+                    "Temperature: --\nIron: --\nSmoke: --",
                     deviceId: ForgeDeviceId
                 ),
                 0,
@@ -2793,8 +2875,8 @@ namespace Roundtable_Hold_SCADA_HMI
             roomCards.Controls.Add(
                 CreateRoomStatusCard(
                     "Fia's Chamber",
-                    "Recovery and Rest",
-                    "Occupancy: --\nTemperature: --\nRecovery: --",
+                    "Logistics and Inventory Transfer",
+                    "Conveyor: --\nDeliveries: --\nDoor: --",
                     deviceId: ChamberDeviceId
                 ),
                 0,
@@ -2804,8 +2886,8 @@ namespace Roundtable_Hold_SCADA_HMI
             roomCards.Controls.Add(
                 CreateRoomStatusCard(
                     "Gideon's Library",
-                    "Intelligence and Archives",
-                    "Storage: --\nIntegrity: --\nCorrupted: --",
+                    "Archive Monitoring and Fire Protection",
+                    "Capacity: --\nIntegrity: --\nSmoke: --",
                     deviceId: LibraryDeviceId
                 ),
                 0,
@@ -2815,8 +2897,8 @@ namespace Roundtable_Hold_SCADA_HMI
             roomCards.Controls.Add(
                 CreateRoomStatusCard(
                     "Grand Hall",
-                    "Security and Access",
-                    "Occupancy: --\nThreat Level: --\nDoors: --",
+                    "Security, Access and Lighting",
+                    "Occupancy: --\nThreat Level: --\nDoor: --",
                     deviceId: GrandHallDeviceId
                 ),
                 0,
@@ -3274,28 +3356,28 @@ namespace Roundtable_Hold_SCADA_HMI
                     ShowRoomPage(
                         "Forge System",
                         ForgeDeviceId,
-                        "Weapon production, temperature and fuel.",
+                        "Production, inventory, door access, lighting and fire protection.",
                         "No Forge telemetry has arrived from the shared message bus yet.");
                     break;
                 case ChamberDeviceId:
                     ShowRoomPage(
                         "Fia's Chamber",
                         ChamberDeviceId,
-                        "Recovery, occupancy and environmental conditions.",
+                        "Recovery, shared room controls and logistics conveyor deliveries.",
                         "Waiting for live Chamber telemetry from the shared message bus.");
                     break;
                 case LibraryDeviceId:
                     ShowRoomPage(
                         "Gideon's Library",
                         LibraryDeviceId,
-                        "Archive capacity, integrity and research activity.",
+                        "Archive monitoring, shared room controls and fire protection.",
                         "No Library telemetry has arrived from the shared message bus yet.");
                     break;
                 case GrandHallDeviceId:
                     ShowRoomPage(
                         "Grand Hall",
                         GrandHallDeviceId,
-                        "Security, access, occupancy and emergency status.",
+                        "Security, shared door access, lighting and emergency status.",
                         "No Grand Hall telemetry has arrived from the shared message bus yet.");
                     break;
                 default:
@@ -3397,7 +3479,8 @@ namespace Roundtable_Hold_SCADA_HMI
             string DeviceId,
             Panel Node,
             Label StatusLabel,
-            Panel StatusIndicator);
+            Panel StatusIndicator,
+            Label SummaryLabel);
 
         private sealed record TelemetryTrendSample(
             DateTime Timestamp,

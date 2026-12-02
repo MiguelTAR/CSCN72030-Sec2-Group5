@@ -6,11 +6,13 @@ using Roundtable_Hold_SCADA_HMI.Source.Models;
 
 namespace Roundtable_Hold_SCADA_HMI.Source.Library;
 
-public sealed class GideonLibrarySystem : IDeviceModule
+public sealed class GideonLibrarySystem : IDeviceModule, IDeviceCommandTarget
 {
     private readonly IMessageBus _messageBus;
     private readonly LibraryCsvSource _csv;
-    private readonly HashSet<string> _activeAlarmKeys = new();
+    private readonly object _sync = new();
+    private readonly RoomControlState _roomControls = new();
+    private readonly Dictionary<string, LibraryAlarm> _activeAlarms = new(StringComparer.Ordinal);
     private readonly object _alarmSync = new();
     private LibraryState? _state;
     private DateTime? _lastGoodUtc;
@@ -70,10 +72,21 @@ public sealed class GideonLibrarySystem : IDeviceModule
 
     public DeviceTelemetry GetTelemetry()
     {
-        return CreateTelemetry(Current);
+        lock (_sync)
+        {
+            return CreateTelemetry(Current);
+        }
     }
 
     public LibrarySnapshot Tick()
+    {
+        lock (_sync)
+        {
+            return TickCore();
+        }
+    }
+
+    private LibrarySnapshot TickCore()
     {
         if (!_csv.TryReadNext(out LibraryFrame? frame, out bool isInitial, out string error))
         {
@@ -138,23 +151,33 @@ public sealed class GideonLibrarySystem : IDeviceModule
         MonitorReading[] readings = Monitors
             .Select(monitor => monitor.ReadSample(_state, _lastGoodUtc.Value))
             .ToArray();
-        LibraryAlarm[] alarmDetails = readings
+        List<LibraryAlarm> alarmDetails = readings
             .Where(reading => reading.Reason != null)
             .Select(reading => new LibraryAlarm(
                 reading.DeviceId,
                 reading.Status,
                 reading.Reason!,
                 reading.TimestampUtc))
-            .ToArray();
+            .ToList();
+        DeviceStatus smokeStatus = SmokeThresholds.GetStatus(frame.SmokeLevelPpm);
+        if (smokeStatus is DeviceStatus.Warning or DeviceStatus.Critical)
+        {
+            alarmDetails.Add(new LibraryAlarm(
+                DeviceId,
+                smokeStatus,
+                $"Smoke level is {smokeStatus}: {frame.SmokeLevelPpm} ppm.",
+                _lastGoodUtc.Value));
+        }
 
         var snapshot = new LibrarySnapshot(
             _lastGoodUtc,
             false,
-            readings.Max(reading => reading.Status),
+            new[] { readings.Max(reading => reading.Status), smokeStatus }.Max(),
             Array.AsReadOnly(readings),
             Array.AsReadOnly(alarmDetails.Select(alarm => alarm.Message).ToArray()))
         {
-            AlarmDetails = Array.AsReadOnly(alarmDetails)
+            AlarmDetails = Array.AsReadOnly(alarmDetails.ToArray()),
+            SmokeLevelPpm = frame.SmokeLevelPpm
         };
 
         return PublishSnapshot(snapshot);
@@ -174,7 +197,8 @@ public sealed class GideonLibrarySystem : IDeviceModule
             Current.Readings,
             [reason])
         {
-            AlarmDetails = [offlineAlarm]
+            AlarmDetails = [offlineAlarm],
+            SmokeLevelPpm = Current.SmokeLevelPpm
         };
 
         return PublishSnapshot(snapshot);
@@ -191,21 +215,38 @@ public sealed class GideonLibrarySystem : IDeviceModule
                 alarm.Severity is DeviceStatus.Warning or DeviceStatus.Critical)
             .ToArray();
 
-        HashSet<string> currentAlarmKeys = alarms
-            .Select(alarm => $"{alarm.DeviceId}|{alarm.Severity}")
-            .ToHashSet(StringComparer.Ordinal);
+        Dictionary<string, LibraryAlarm> currentAlarms = alarms
+            .ToDictionary(
+                alarm => $"{alarm.DeviceId}|{alarm.Severity}",
+                StringComparer.Ordinal);
 
         LibraryAlarm[] newAlarms;
+        LibraryAlarm[] clearedAlarms;
         lock (_alarmSync)
         {
-            newAlarms = alarms
-                .Where(alarm =>
-                    !_activeAlarmKeys.Contains(
-                        $"{alarm.DeviceId}|{alarm.Severity}"))
+            newAlarms = currentAlarms
+                .Where(pair => !_activeAlarms.ContainsKey(pair.Key))
+                .Select(pair => pair.Value)
                 .ToArray();
+            clearedAlarms = _activeAlarms
+                .Where(pair => !currentAlarms.ContainsKey(pair.Key))
+                .Select(pair => pair.Value)
+                .ToArray();
+            _activeAlarms.Clear();
+            foreach ((string key, LibraryAlarm alarm) in currentAlarms)
+            {
+                _activeAlarms.Add(key, alarm);
+            }
+        }
 
-            _activeAlarmKeys.Clear();
-            _activeAlarmKeys.UnionWith(currentAlarmKeys);
+        foreach (LibraryAlarm alarm in clearedAlarms)
+        {
+            _messageBus.Publish(new AlarmClearedMessage(
+                DeviceId,
+                DeviceName,
+                alarm.DeviceId,
+                alarm.Message,
+                DateTime.Now));
         }
 
         foreach (LibraryAlarm alarm in newAlarms)
@@ -223,6 +264,34 @@ public sealed class GideonLibrarySystem : IDeviceModule
         return snapshot;
     }
 
+    public CommandResultMessage HandleCommand(DeviceCommandMessage command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+
+        string result;
+        lock (_sync)
+        {
+            if (_state is null || Current.IsStale)
+            {
+                return CreateCommandResult(
+                    command,
+                    false,
+                    "Failure: Gideon's Library is offline.");
+            }
+
+            if (!_roomControls.TryExecuteCommand(command.CommandName, out result))
+            {
+                return CreateCommandResult(
+                    command,
+                    false,
+                    $"Failure: Unknown Library command '{command.CommandName}'.");
+            }
+        }
+
+        _messageBus.Publish(new TelemetryUpdatedMessage(GetTelemetry()));
+        return CreateCommandResult(command, true, result);
+    }
+
     private DeviceTelemetry CreateTelemetry(LibrarySnapshot snapshot)
     {
         string capacity = FormatReading("LIB-M01");
@@ -237,7 +306,10 @@ public sealed class GideonLibrarySystem : IDeviceModule
             Summary =
                 $"Archive Capacity: {capacity} | " +
                 $"Integrity: {integrity} | " +
-                $"Corrupted Records: {corrupted}",
+                $"Corrupted Records: {corrupted} | " +
+                $"Smoke: {snapshot.SmokeLevelPpm} ppm ({SmokeThresholds.GetStatus(snapshot.SmokeLevelPpm)}) | " +
+                $"Door: {_roomControls.DoorState} | " +
+                $"Lighting: {(_roomControls.LightingOn ? "On" : "Off")}",
             Metrics = snapshot.Readings
                 .Select(reading =>
                 {
@@ -257,6 +329,27 @@ public sealed class GideonLibrarySystem : IDeviceModule
                         gauge,
                         reading.Status);
                 })
+                .Concat(new TelemetryMetric[]
+                {
+                    new(
+                        "Smoke level",
+                        snapshot.SmokeLevelPpm.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        "ppm",
+                        null,
+                        snapshot.IsStale
+                            ? DeviceStatus.Offline
+                            : SmokeThresholds.GetStatus(snapshot.SmokeLevelPpm)),
+                    new(
+                        "Smoke status",
+                        SmokeThresholds.GetStatus(snapshot.SmokeLevelPpm).ToString(),
+                        string.Empty,
+                        null,
+                        snapshot.IsStale
+                            ? DeviceStatus.Offline
+                            : SmokeThresholds.GetStatus(snapshot.SmokeLevelPpm))
+                })
+                .Concat(_roomControls.CreateMetrics(
+                    snapshot.IsStale ? DeviceStatus.Offline : snapshot.Status))
                 .ToArray(),
             Timestamp = snapshot.DataAsOfUtc?.ToLocalTime() ?? DateTime.Now
         };
@@ -270,4 +363,17 @@ public sealed class GideonLibrarySystem : IDeviceModule
                 : $"{reading.Value}{(string.IsNullOrEmpty(reading.Unit) ? string.Empty : $" {reading.Unit}")}";
         }
     }
+
+    private static CommandResultMessage CreateCommandResult(
+        DeviceCommandMessage command,
+        bool success,
+        string result) =>
+        new()
+        {
+            DeviceId = command.TargetDeviceId,
+            CommandName = command.CommandName,
+            Success = success,
+            ResultMessage = result,
+            Timestamp = DateTime.Now
+        };
 }
