@@ -1,5 +1,5 @@
-Occupancy,DoorStatus,ThreatLevel,LightingPercent,EmergencyActive,ConnectionStatus
-14,Unlocked,Low,80,false,Online
-21,Locked,Low,65,false,Online
-18,ForcedOpen,High,100,true,Online
-0,Closed,Low,30,false,Offline
+Occupancy,DoorStatus,ThreatLevel,LightingPercent,EmergencyActive,ConnectionStatus,SmokePpm
+14,Unlocked,Low,80,false,Online,35
+21,Locked,Low,65,false,Online,55
+18,ForcedOpen,High,100,true,Online,180
+0,Closed,Low,30,false,Offline,25

@@ -24,16 +24,21 @@ namespace Roundtable_Hold_SCADA_HMI
                 new(databasePath);
             DashboardForm dashboard = new DashboardForm(bus, eventRepository);
 
+            using ForgeSystem forge = new(bus);
+            GrandHallModule grandHall = new(bus);
+            using DeviceCommandRouter commandRouter =
+                new(bus, [forge, grandHall]);
+
             Dashboard devices = new Dashboard();
             string libraryCsvPath = Path.Combine(
                 AppContext.BaseDirectory,
                 "Data",
                 "LibraryData.csv");
 
-            devices.RegisterDevice(new ForgeSystem(bus));
+            devices.RegisterDevice(forge);
             devices.RegisterDevice(new ChamberModule(bus));
             devices.RegisterDevice(new GideonLibrarySystem(bus, libraryCsvPath));
-            devices.RegisterDevice(new GrandHallModule(bus));
+            devices.RegisterDevice(grandHall);
 
             dashboard.Shown += (_, _) => devices.StartMonitoring();
             dashboard.FormClosed += (_, _) => devices.StopMonitoring();

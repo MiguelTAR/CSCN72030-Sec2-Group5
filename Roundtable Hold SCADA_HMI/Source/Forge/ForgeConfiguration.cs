@@ -8,4 +8,7 @@ internal sealed class ForgeConfiguration
     public int FuelCritical { get; set; } = 30;
     public int HealthWarning { get; set; } = 70;
     public int HealthCritical { get; set; } = 50;
+    public int IronLowStockThreshold { get; set; } = 20;
+    public int IronWeightPerUnitKg { get; set; } = 25;
+    public int InitialIronInventory { get; set; } = 30;
 }
