@@ -2,6 +2,9 @@
 {
     public class AlarmRaisedMessage
     {
+        public string AlarmId { get; set; }
+            = string.Empty;
+
         public string DeviceId { get; set; }
             = string.Empty;
 

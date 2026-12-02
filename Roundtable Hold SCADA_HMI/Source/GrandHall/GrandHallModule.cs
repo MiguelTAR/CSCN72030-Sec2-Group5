@@ -8,26 +8,17 @@ namespace Roundtable_Hold_SCADA_HMI.Source.GrandHall;
 
 public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
 {
-    private const int SmokeWarningThresholdPpm = 80;
-    private const int SmokeCriticalThresholdPpm = 150;
-    private const int InventoryDeliveryQuantity = 10;
     private readonly IMessageBus _messageBus;
     private readonly object _sync = new();
+    private readonly RoomControlState _roomControls = new();
     private string[] _records = Array.Empty<string>();
     private int _index = 1;
     private System.Threading.Timer? _timer;
-    private System.Threading.Timer? _conveyorTimer;
     private int _occupancy;
-    private int _lighting;
     private int _smokeLevelPpm;
-    private int _deliveryCount;
-    private string _door = "Closed";
-    private bool _conveyorRunning;
     private string _threat = "Low";
     private string _connection = "Offline";
     private bool _emergency;
-    private string? _doorOverride;
-    private int? _lightingOverride;
     private string? _threatOverride;
     private bool? _emergencyOverride;
     private string _summary = "Waiting for data";
@@ -49,8 +40,6 @@ public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
     {
         _hasValidData = false;
         _smokeLevelPpm = 0;
-        _deliveryCount = 0;
-        _conveyorRunning = false;
         _smokeAlarmActive = false;
         _lastPublishedAlarmStatus = DeviceStatus.Normal;
         string path = Path.Combine(
@@ -110,12 +99,6 @@ public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
     {
         _timer?.Dispose();
         _timer = null;
-        lock (_sync)
-        {
-            _conveyorRunning = false;
-            _conveyorTimer?.Dispose();
-            _conveyorTimer = null;
-        }
     }
 
     private void ReadData(object? state)
@@ -163,28 +146,28 @@ public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
                 _occupancy = occupancy;
                 _smokeLevelPpm = smokeLevel;
                 _hasValidData = true;
-                _door = _doorOverride ?? data[1].Trim();
+                _roomControls.UpdateFromSensors(data[1].Trim(), lighting > 0);
                 _threat = _threatOverride ?? data[2].Trim();
-                _lighting = _lightingOverride ?? lighting;
                 _emergency = emergency || (_emergencyOverride ?? false);
                 _connection = data[5].Trim();
 
                 UpdateStatus();
-                if (_smokeLevelPpm > SmokeWarningThresholdPpm && !_smokeAlarmActive)
+                if (_smokeLevelPpm > SmokeThresholds.WarningPpm && !_smokeAlarmActive)
                 {
                     _smokeAlarmActive = true;
                     smokeAlarm = new AlarmRaisedMessage
                     {
+                        AlarmId = $"{DeviceId}:status",
                         DeviceId = DeviceId,
                         DeviceName = DeviceName,
-                        Severity = _smokeLevelPpm >= SmokeCriticalThresholdPpm
+                        Severity = _smokeLevelPpm >= SmokeThresholds.CriticalPpm
                             ? "Critical"
                             : "Warning",
                         Description = $"Smoke level exceeded threshold: {_smokeLevelPpm} ppm.",
                         Timestamp = DateTime.Now
                     };
                 }
-                else if (_smokeLevelPpm <= SmokeWarningThresholdPpm && _smokeAlarmActive)
+                else if (_smokeLevelPpm <= SmokeThresholds.WarningPpm && _smokeAlarmActive)
                 {
                     _smokeAlarmActive = false;
                     smokeCleared = new AlarmClearedMessage(
@@ -192,7 +175,8 @@ public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
                         DeviceName,
                         "Smoke threshold",
                         $"Smoke level returned to normal: {_smokeLevelPpm} ppm.",
-                        DateTime.Now);
+                        DateTime.Now,
+                        $"{DeviceId}:status");
                 }
             }
         }
@@ -213,15 +197,14 @@ public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
         }
         else if (_emergency ||
                  _threat == "High" ||
-                 _door == "ForcedOpen" ||
-                 _smokeLevelPpm >= SmokeCriticalThresholdPpm)
+                 _roomControls.DoorForcedOpen ||
+                 _smokeLevelPpm >= SmokeThresholds.CriticalPpm)
         {
             Status = DeviceStatus.Critical;
         }
         else if (_threat == "Medium" ||
                  _occupancy > 20 ||
-                 _lighting < 40 ||
-                 _smokeLevelPpm > SmokeWarningThresholdPpm)
+                 _smokeLevelPpm > SmokeThresholds.WarningPpm)
         {
             Status = DeviceStatus.Warning;
         }
@@ -232,12 +215,10 @@ public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
 
         _summary =
             $"Occupancy: {_occupancy}, " +
-            $"Door: {_door}, " +
+            $"Door: {_roomControls.DoorState}, " +
             $"Threat: {_threat}, " +
-            $"Lighting: {_lighting}%, " +
+            $"Lighting: {(_roomControls.LightingOn ? "On" : "Off")}, " +
             $"Smoke: {_smokeLevelPpm} ppm, " +
-            $"Conveyor: {(_conveyorRunning ? "Running" : "Stopped")}, " +
-            $"Deliveries: {_deliveryCount}, " +
             $"Emergency: {_emergency}, " +
             $"Connection: {_connection}";
     }
@@ -268,53 +249,29 @@ public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
                 return "Failure: Grand Hall is offline.";
             }
 
-            switch (command)
+            if (_roomControls.TryExecuteCommand(command, out result))
             {
-                case "Open Door":
-                    _doorOverride = _door = "Open";
-                    break;
-                case "Close Door":
-                    _doorOverride = _door = "Closed";
-                    break;
-                case "Lights On":
-                case "Light On":
-                    _lightingOverride = _lighting = 100;
-                    break;
-                case "Lights Off":
-                case "Light Off":
-                    _lightingOverride = _lighting = 0;
-                    break;
-                case "Start Conveyor":
-                    if (!_conveyorRunning)
-                    {
-                        _conveyorRunning = true;
-                        _conveyorTimer = new System.Threading.Timer(
-                            CompleteInventoryDelivery,
-                            null,
-                            TimeSpan.FromSeconds(5),
-                            TimeSpan.FromSeconds(5));
-                    }
-                    break;
-                case "Stop Conveyor":
-                    _conveyorRunning = false;
-                    _conveyorTimer?.Dispose();
-                    _conveyorTimer = null;
-                    break;
-                case "Activate Alert":
-                    _threatOverride = _threat = "High";
-                    break;
-                case "Activate Emergency":
-                    _emergencyOverride = _emergency = true;
-                    break;
-                case "Reset Controls":
-                    _doorOverride = null;
-                    _lightingOverride = null;
-                    _threatOverride = null;
-                    _emergencyOverride = null;
-                    resetControls = true;
-                    break;
-                default:
-                    return "Failure: Unknown command.";
+                UpdateStatus();
+            }
+            else
+            {
+                switch (command)
+                {
+                    case "Activate Alert":
+                        _threatOverride = _threat = "High";
+                        break;
+                    case "Activate Emergency":
+                        _emergencyOverride = _emergency = true;
+                        break;
+                    case "Reset Controls":
+                        _roomControls.ResetSensorOverrides();
+                        _threatOverride = null;
+                        _emergencyOverride = null;
+                        resetControls = true;
+                        break;
+                    default:
+                        return "Failure: Unknown command.";
+                }
             }
 
             if (resetControls)
@@ -355,29 +312,6 @@ public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
         };
     }
 
-    private void CompleteInventoryDelivery(object? state)
-    {
-        InventoryDeliveryCompletedMessage delivery;
-        lock (_sync)
-        {
-            if (!_conveyorRunning || _connection != "Online")
-            {
-                return;
-            }
-
-            _deliveryCount++;
-            delivery = new InventoryDeliveryCompletedMessage(
-                Guid.NewGuid(),
-                DeviceId,
-                InventoryDeliveryQuantity,
-                DateTime.Now);
-            UpdateStatus();
-        }
-
-        _messageBus.Publish(delivery);
-        PublishTelemetry();
-    }
-
     public DeviceTelemetry GetTelemetry()
     {
         lock (_sync)
@@ -413,45 +347,17 @@ public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
                                     _ => DeviceStatus.Normal
                                 }),
                         new(
-                            "Door",
-                            _door,
-                            string.Empty,
-                            null,
-                            Status == DeviceStatus.Offline
-                                ? DeviceStatus.Offline
-                                : _door == "ForcedOpen" ? DeviceStatus.Critical : DeviceStatus.Normal),
-                        new(
-                            "Lighting",
-                            _lighting.ToString(),
-                            "%",
-                            _lighting,
-                            Status == DeviceStatus.Offline
-                                ? DeviceStatus.Offline
-                                : _lighting < 40 ? DeviceStatus.Warning : DeviceStatus.Normal),
-                        new(
                             "Smoke level",
                             _smokeLevelPpm.ToString(),
                             "ppm",
                             Math.Clamp(_smokeLevelPpm / 200m * 100m, 0m, 100m),
                             Status == DeviceStatus.Offline
                                 ? DeviceStatus.Offline
-                                : _smokeLevelPpm >= SmokeCriticalThresholdPpm
+                                : _smokeLevelPpm >= SmokeThresholds.CriticalPpm
                                     ? DeviceStatus.Critical
-                                    : _smokeLevelPpm > SmokeWarningThresholdPpm
+                                    : _smokeLevelPpm > SmokeThresholds.WarningPpm
                                         ? DeviceStatus.Warning
                                         : DeviceStatus.Normal),
-                        new(
-                            "Conveyor",
-                            _conveyorRunning ? "Running" : "Stopped",
-                            string.Empty,
-                            null,
-                            Status),
-                        new(
-                            "Delivery count",
-                            _deliveryCount.ToString(),
-                            string.Empty,
-                            null,
-                            Status),
                         new(
                             "Emergency",
                             _emergency ? "Active" : "Clear",
@@ -467,6 +373,8 @@ public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
                             null,
                             _connection == "Online" ? DeviceStatus.Normal : DeviceStatus.Offline)
                     }
+                    .Concat(_roomControls.CreateMetrics(Status))
+                    .ToArray()
                     : Array.Empty<TelemetryMetric>(),
                 Timestamp = DateTime.Now
             };
@@ -503,6 +411,7 @@ public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
         {
             _messageBus.Publish(new AlarmRaisedMessage
             {
+                AlarmId = $"{DeviceId}:status",
                 DeviceId = DeviceId,
                 DeviceName = DeviceName,
                 Severity = telemetry.Status.ToString(),

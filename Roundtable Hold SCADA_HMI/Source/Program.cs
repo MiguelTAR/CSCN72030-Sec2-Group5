@@ -20,24 +20,34 @@ namespace Roundtable_Hold_SCADA_HMI
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "RoundtableHold");
             string databasePath = Path.Combine(dataDirectory, "events.db");
+            SQLiteEventRepositoryOptions databaseOptions = new()
+            {
+                BackupDirectory = Path.Combine(dataDirectory, "Database", "backup"),
+                EventRetention = TimeSpan.FromDays(30),
+                BackupRetention = TimeSpan.FromDays(30),
+                BackupInterval = TimeSpan.FromDays(7),
+                MaintenanceInterval = TimeSpan.FromDays(1)
+            };
             await using SQLiteEventRepository eventRepository =
-                new(databasePath);
+                new(databasePath, databaseOptions);
             DashboardForm dashboard = new DashboardForm(bus, eventRepository);
 
             using ForgeSystem forge = new(bus);
-            GrandHallModule grandHall = new(bus);
-            using DeviceCommandRouter commandRouter =
-                new(bus, [forge, grandHall]);
-
-            Dashboard devices = new Dashboard();
+            ChamberModule chamber = new(bus);
             string libraryCsvPath = Path.Combine(
                 AppContext.BaseDirectory,
                 "Data",
                 "LibraryData.csv");
+            GideonLibrarySystem library = new(bus, libraryCsvPath);
+            GrandHallModule grandHall = new(bus);
+            using DeviceCommandRouter commandRouter =
+                new(bus, [forge, chamber, library, grandHall]);
+
+            Dashboard devices = new Dashboard();
 
             devices.RegisterDevice(forge);
-            devices.RegisterDevice(new ChamberModule(bus));
-            devices.RegisterDevice(new GideonLibrarySystem(bus, libraryCsvPath));
+            devices.RegisterDevice(chamber);
+            devices.RegisterDevice(library);
             devices.RegisterDevice(grandHall);
 
             dashboard.Shown += (_, _) => devices.StartMonitoring();
