@@ -26,6 +26,12 @@ to acknowledge one without clearing it. Acknowledgment and resolution are
 recorded as separate alarm history events; subsystem telemetry resolves an
 alarm when its source condition returns to normal.
 
+Event History CSV exports are written automatically to the project's
+`Data\Exported Files` folder when run from a source checkout. Packaged runs
+without the project files use `%LOCALAPPDATA%\RoundtableHold\Exported Files`.
+Each export receives a unique timestamped filename, and the Event History page
+shows the saved path without closing or navigating away from the application.
+
 ### Manual restore
 
 Restore is performed while the application is closed:
