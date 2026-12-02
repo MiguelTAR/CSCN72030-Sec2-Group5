@@ -110,6 +110,8 @@ namespace Roundtable_Hold_SCADA_HMI
         private readonly ConcurrentQueue<DateTime> _recentMessageTimes = new();
         private readonly ConcurrentQueue<DateTime> _recentTelemetryTimes = new();
         private readonly ConcurrentQueue<DateTime> _recentAlarmTimes = new();
+        private readonly ConcurrentDictionary<string, string> _commandFeedback =
+            new(StringComparer.Ordinal);
         private long _messagesProcessed;
         private long _telemetryMessagesReceived;
         private long _alarmMessagesReceived;
@@ -1012,6 +1014,8 @@ namespace Roundtable_Hold_SCADA_HMI
             _subscriptions.Add(
                 _messageBus.Subscribe<AlarmRaisedMessage>(HandleAlarmRaised));
             _subscriptions.Add(
+                _messageBus.Subscribe<AlarmClearedMessage>(HandleAlarmCleared));
+            _subscriptions.Add(
                 _messageBus.Subscribe<DeviceCommandMessage>(HandleDeviceCommand));
             _subscriptions.Add(
                 _messageBus.Subscribe<CommandResultMessage>(HandleCommandResult));
@@ -1063,6 +1067,15 @@ namespace Roundtable_Hold_SCADA_HMI
             _eventRepository.QueueAlarm(message);
         }
 
+        private void HandleAlarmCleared(AlarmClearedMessage message)
+        {
+            Interlocked.Increment(ref _messagesProcessed);
+            Interlocked.Increment(ref _alarmMessagesReceived);
+            AddRecentTimestamp(_recentMessageTimes);
+            AddRecentTimestamp(_recentAlarmTimes);
+            _eventRepository.QueueAlarmCleared(message);
+        }
+
         private void HandleDeviceCommand(DeviceCommandMessage message)
         {
             Interlocked.Increment(ref _messagesProcessed);
@@ -1077,6 +1090,30 @@ namespace Roundtable_Hold_SCADA_HMI
             Interlocked.Increment(ref _commandMessagesReceived);
             AddRecentTimestamp(_recentMessageTimes);
             _eventRepository.QueueCommandResult(message);
+
+            if (InvokeRequired)
+            {
+                BeginInvoke(() => UpdateCommandFeedback(message));
+                return;
+            }
+
+            UpdateCommandFeedback(message);
+        }
+
+        private void UpdateCommandFeedback(CommandResultMessage message)
+        {
+            string feedback = message.ResultMessage;
+            _commandFeedback[message.DeviceId] = feedback;
+            if (_activeRoomPageId == message.DeviceId &&
+                _roomPages.TryGetValue(message.DeviceId, out RoomPageControls? page) &&
+                page.Operations is not null &&
+                !page.Operations.Feedback.IsDisposed)
+            {
+                page.Operations.Feedback.Text = feedback;
+                page.Operations.Feedback.ForeColor = message.Success
+                    ? Color.MediumSeaGreen
+                    : Color.IndianRed;
+            }
         }
 
         private static void AddRecentTimestamp(ConcurrentQueue<DateTime> timestamps)
@@ -1290,6 +1327,7 @@ namespace Roundtable_Hold_SCADA_HMI
                 Padding = new Padding(2),
                 Margin = Padding.Empty
             };
+            RoomOperationControls? operations = CreateRoomOperationControls(deviceId);
             trendsTitle.Visible = false;
             trendsPanel.Visible = false;
             readingsTitle.Visible = false;
@@ -1306,6 +1344,10 @@ namespace Roundtable_Hold_SCADA_HMI
             content.Controls.Add(trendsPanel);
             content.Controls.Add(readingsTitle);
             content.Controls.Add(metricsPanel);
+            if (operations is not null)
+            {
+                content.Controls.Add(operations.Panel);
+            }
             content.Controls.Add(emptyState);
 
             layout.Controls.Add(header, 0, 0);
@@ -1322,6 +1364,7 @@ namespace Roundtable_Hold_SCADA_HMI
                 readingsTitle,
                 metricsPanel,
                 emptyState,
+                operations,
                 new Dictionary<string, TelemetryTrendChart>(StringComparer.OrdinalIgnoreCase));
             _roomPages[deviceId] = page;
             content.Resize += (_, _) => LayoutRoomPage(page);
@@ -1330,6 +1373,201 @@ namespace Roundtable_Hold_SCADA_HMI
             if (_latestTelemetry.TryGetValue(deviceId, out DeviceTelemetry? telemetry))
             {
                 UpdateRoomPage(page, telemetry);
+            }
+        }
+
+        private RoomOperationControls? CreateRoomOperationControls(string deviceId)
+        {
+            if (deviceId is not (ForgeDeviceId or GrandHallDeviceId))
+            {
+                return null;
+            }
+
+            Panel panel = new()
+            {
+                Height = 122,
+                BackColor = Color.FromArgb(18, 39, 49),
+                BorderStyle = BorderStyle.FixedSingle
+            };
+            Label heading = new()
+            {
+                Text = "OPERATIONAL CONTROLS",
+                Location = new Point(12, 7),
+                Size = new Size(260, 20),
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+                ForeColor = _goldColor
+            };
+            FlowLayoutPanel values = new()
+            {
+                Location = new Point(10, 29),
+                Height = 25,
+                WrapContents = false,
+                AutoScroll = true,
+                BackColor = Color.Transparent
+            };
+            FlowLayoutPanel actions = new()
+            {
+                Location = new Point(10, 59),
+                Height = 48,
+                WrapContents = true,
+                AutoScroll = true,
+                BackColor = Color.Transparent
+            };
+            Dictionary<string, (Label Label, string Caption)> valueLabels =
+                new(StringComparer.OrdinalIgnoreCase);
+
+            if (deviceId == ForgeDeviceId)
+            {
+                AddOperationValue(values, valueLabels, "Temperature", "Current temperature", 190);
+                AddOperationValue(values, valueLabels, "Target temperature", "Target temperature", 180);
+                AddOperationValue(values, valueLabels, "Production", "Production", 150);
+                AddOperationValue(values, valueLabels, "Iron inventory", "Iron inventory", 160);
+                AddOperationValue(values, valueLabels, "Iron weight", "Iron weight", 130);
+
+                TextBox targetInput = new()
+                {
+                    Width = 75,
+                    Height = 29,
+                    MaxLength = 4,
+                    AccessibleName = "Target temperature input",
+                    AccessibleDescription = "Enter a whole-number target from 0 to 1000 degrees Celsius.",
+                    PlaceholderText = "0-1000",
+                    BackColor = Color.FromArgb(10, 25, 33),
+                    ForeColor = _primaryTextColor,
+                    BorderStyle = BorderStyle.FixedSingle,
+                    Margin = new Padding(3, 5, 3, 3)
+                };
+                actions.Controls.Add(targetInput);
+                AddRoomCommandButton(actions, deviceId, "Set Target", "Set Target Temperature", 100,
+                    () => targetInput.Text);
+                AddRoomCommandButton(actions, deviceId, "Increase Temperature", "Increase Temperature", 160);
+                AddRoomCommandButton(actions, deviceId, "Decrease Temperature", "Decrease Temperature", 160);
+                AddRoomCommandButton(actions, deviceId, "Start Production", "Start Production", 145);
+                AddRoomCommandButton(actions, deviceId, "Stop Production", "Stop Production", 135);
+            }
+            else
+            {
+                AddOperationValue(values, valueLabels, "Door", "Door", 120);
+                AddOperationValue(values, valueLabels, "Lighting", "Lighting", 130);
+                AddOperationValue(values, valueLabels, "Smoke level", "Smoke", 125);
+                AddOperationValue(values, valueLabels, "Conveyor", "Conveyor", 130);
+                AddOperationValue(values, valueLabels, "Delivery count", "Deliveries", 125);
+
+                AddRoomCommandButton(actions, deviceId, "Open Door", "Open Door", 115);
+                AddRoomCommandButton(actions, deviceId, "Close Door", "Close Door", 115);
+                AddRoomCommandButton(actions, deviceId, "Light On", "Light On", 100);
+                AddRoomCommandButton(actions, deviceId, "Light Off", "Light Off", 100);
+                AddRoomCommandButton(actions, deviceId, "Start Conveyor", "Start Conveyor", 135);
+                AddRoomCommandButton(actions, deviceId, "Stop Conveyor", "Stop Conveyor", 130);
+            }
+
+            Label feedback = new()
+            {
+                AutoSize = false,
+                Location = new Point(12, 104),
+                Size = new Size(500, 16),
+                Font = new Font("Segoe UI", 8F),
+                ForeColor = _secondaryTextColor,
+                AutoEllipsis = true,
+                Text = _commandFeedback.TryGetValue(deviceId, out string? previousFeedback)
+                    ? previousFeedback
+                    : "Commands are routed through the shared message bus."
+            };
+            panel.Controls.Add(heading);
+            panel.Controls.Add(values);
+            panel.Controls.Add(actions);
+            panel.Controls.Add(feedback);
+            panel.Resize += (_, _) =>
+            {
+                values.Width = Math.Max(0, panel.ClientSize.Width - 20);
+                actions.Width = Math.Max(0, panel.ClientSize.Width - 20);
+                feedback.Width = Math.Max(0, panel.ClientSize.Width - 24);
+            };
+
+            return new RoomOperationControls(panel, valueLabels, feedback);
+        }
+
+        private void AddOperationValue(
+            FlowLayoutPanel parent,
+            Dictionary<string, (Label Label, string Caption)> values,
+            string metricName,
+            string caption,
+            int width)
+        {
+            Label label = new()
+            {
+                AutoSize = false,
+                Width = width,
+                Height = 23,
+                Text = $"{caption}: --",
+                TextAlign = ContentAlignment.MiddleLeft,
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+                ForeColor = _primaryTextColor,
+                AutoEllipsis = true,
+                Margin = new Padding(3, 0, 3, 0)
+            };
+            values.Add(metricName, (label, caption));
+            parent.Controls.Add(label);
+        }
+
+        private void AddRoomCommandButton(
+            FlowLayoutPanel parent,
+            string deviceId,
+            string caption,
+            string commandName,
+            int width,
+            Func<string>? parameter = null)
+        {
+            Button button = new()
+            {
+                Text = caption,
+                Width = width,
+                Height = 30,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(66, 62, 49),
+                ForeColor = _primaryTextColor,
+                Font = new Font("Segoe UI", 8F, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                Margin = new Padding(3, 2, 3, 2)
+            };
+            button.FlatAppearance.BorderColor = _goldColor;
+            button.FlatAppearance.BorderSize = 1;
+            button.Click += (_, _) =>
+            {
+                _messageBus.Publish(new DeviceCommandMessage
+                {
+                    TargetDeviceId = deviceId,
+                    CommandName = commandName,
+                    Parameter = parameter?.Invoke(),
+                    Timestamp = DateTime.Now
+                });
+            };
+            parent.Controls.Add(button);
+        }
+
+        private void UpdateRoomOperationValues(
+            RoomOperationControls? operations,
+            IReadOnlyList<TelemetryMetric> metrics)
+        {
+            if (operations is null)
+            {
+                return;
+            }
+
+            foreach (TelemetryMetric metric in metrics)
+            {
+                if (!operations.Values.TryGetValue(
+                        metric.Name,
+                        out (Label Label, string Caption) value))
+                {
+                    continue;
+                }
+
+                string unit = string.IsNullOrWhiteSpace(metric.Unit)
+                    ? string.Empty
+                    : $" {metric.Unit}";
+                value.Label.Text = $"{value.Caption}: {metric.Value}{unit}";
+                value.Label.ForeColor = GetStatusColor(metric.Status);
             }
         }
 
@@ -1343,6 +1581,7 @@ namespace Roundtable_Hold_SCADA_HMI
                 $"LAST UPDATE  /  {telemetry.Timestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture)}";
 
             IReadOnlyList<TelemetryMetric> metrics = GetDisplayMetrics(telemetry);
+            UpdateRoomOperationValues(page.Operations, metrics);
             UpdateTrendCharts(page, metrics, telemetry.DeviceId);
             page.MetricsPanel.SuspendLayout();
             while (page.MetricsPanel.Controls.Count > 0)
@@ -1365,6 +1604,11 @@ namespace Roundtable_Hold_SCADA_HMI
             page.EmptyState.Text = string.IsNullOrWhiteSpace(telemetry.Summary)
                 ? "Live connection established; waiting for metric details."
                 : telemetry.Summary;
+            if (page.Operations is not null &&
+                _commandFeedback.TryGetValue(telemetry.DeviceId, out string? feedback))
+            {
+                page.Operations.Feedback.Text = feedback;
+            }
             LayoutRoomPage(page);
         }
 
@@ -1469,6 +1713,16 @@ namespace Roundtable_Hold_SCADA_HMI
                 Math.Max(220, page.Content.ClientSize.Height - 24));
 
             int contentY = 12;
+            if (page.Operations is not null)
+            {
+                page.Operations.Panel.SetBounds(
+                    12,
+                    contentY,
+                    availableWidth,
+                    page.Operations.Panel.Height);
+                contentY += page.Operations.Panel.Height + 12;
+            }
+
             if (page.TrendCharts.Count > 0)
             {
                 int chartWidth = Math.Max(220, Math.Min(TrendChartWidth, availableWidth - 8));
@@ -1996,26 +2250,10 @@ namespace Roundtable_Hold_SCADA_HMI
                 IReadOnlyList<EventHistoryRecord> records =
                     await _eventRepository.GetEventsAsync(
                         BuildEventHistoryFilter(page, 100000));
-                StringBuilder csv = new();
-                csv.AppendLine("Timestamp,Source,Type,Status,Message");
-                foreach (EventHistoryRecord record in records)
-                {
-                    csv.Append(EscapeCsv(record.Timestamp.ToString(
-                        "yyyy-MM-dd HH:mm:ss",
-                        CultureInfo.InvariantCulture)));
-                    csv.Append(',');
-                    csv.Append(EscapeCsv(record.Source));
-                    csv.Append(',');
-                    csv.Append(EscapeCsv(record.Type));
-                    csv.Append(',');
-                    csv.Append(EscapeCsv(record.Status));
-                    csv.Append(',');
-                    csv.AppendLine(EscapeCsv(record.Message));
-                }
-
+                string csv = EventHistoryCsvFormatter.Format(records);
                 await File.WriteAllTextAsync(
                     dialog.FileName,
-                    csv.ToString(),
+                    csv,
                     Encoding.UTF8);
                 if (!page.Status.IsDisposed)
                 {
@@ -2034,9 +2272,6 @@ namespace Roundtable_Hold_SCADA_HMI
                 }
             }
         }
-
-        private static string EscapeCsv(string value) =>
-            $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
         private static bool IsDatabaseOperationError(Exception exception) =>
             exception is Microsoft.Data.Sqlite.SqliteException or IOException or
@@ -3120,7 +3355,13 @@ namespace Roundtable_Hold_SCADA_HMI
             Label ReadingsTitle,
             FlowLayoutPanel MetricsPanel,
             Label EmptyState,
+            RoomOperationControls? Operations,
             Dictionary<string, TelemetryTrendChart> TrendCharts);
+
+        private sealed record RoomOperationControls(
+            Panel Panel,
+            Dictionary<string, (Label Label, string Caption)> Values,
+            Label Feedback);
 
         private sealed record EventHistoryPageControls(
             DateTimePicker FromDate,
