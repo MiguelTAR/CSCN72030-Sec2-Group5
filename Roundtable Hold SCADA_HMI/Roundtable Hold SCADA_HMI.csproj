@@ -36,4 +36,8 @@
     <PackageReference Include="WinForms.DataVisualization" Version="1.10.2" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Folder Include="Data\Exported FIles\" />
+  </ItemGroup>
+
 </Project>
