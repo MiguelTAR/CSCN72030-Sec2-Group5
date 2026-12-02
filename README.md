@@ -32,8 +32,8 @@ without the project files use `%LOCALAPPDATA%\RoundtableHold\Exported Files`.
 Each export receives a unique timestamped filename, and the Event History page
 shows the saved path without closing or navigating away from the application.
 
-The dashboard sidebar includes the user-authorized Erdtree image as a
-decorative, aspect-preserving panel below the navigation links.
+The dashboard sidebar uses the user-authorized Erdtree image as a cropped,
+darkened background behind its navigation links.
 
 ### Manual restore
 

@@ -346,27 +346,19 @@ namespace Roundtable_Hold_SCADA_HMI
 
         private void BuildSidebar()
         {
-            _sidebarPanel = new Panel
+            string artworkPath = Path.Combine(
+                AppContext.BaseDirectory,
+                "Assets",
+                "ErdtreeSidebar.png");
+            _sidebarArtwork = LoadSidebarArtwork(artworkPath);
+
+            _sidebarPanel = new SidebarArtworkPanel(_sidebarArtwork)
             {
                 Dock = DockStyle.Left,
                 Width = 230,
                 BackColor = _sidebarColor,
                 Padding = new Padding(15, 24, 15, 15)
             };
-
-            TableLayoutPanel sidebarLayout = new()
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 1,
-                RowCount = 2,
-                BackColor = Color.Transparent
-            };
-            sidebarLayout.ColumnStyles.Add(
-                new ColumnStyle(SizeType.Percent, 100F));
-            sidebarLayout.RowStyles.Add(
-                new RowStyle(SizeType.Percent, 100F));
-            sidebarLayout.RowStyles.Add(
-                new RowStyle(SizeType.Absolute, 160F));
 
             // Holds all navigation buttons vertically.
             FlowLayoutPanel navigationPanel =
@@ -378,57 +370,6 @@ namespace Roundtable_Hold_SCADA_HMI
                     AutoScroll = true,
                     BackColor = Color.Transparent
                 };
-
-            string artworkPath = Path.Combine(
-                AppContext.BaseDirectory,
-                "Assets",
-                "ErdtreeSidebar.png");
-            _sidebarArtwork = LoadSidebarArtwork(artworkPath);
-
-            PictureBox artwork = new()
-            {
-                Dock = DockStyle.Fill,
-                Image = _sidebarArtwork,
-                SizeMode = PictureBoxSizeMode.Zoom,
-                BackColor = _panelColor,
-                AccessibleName = "Golden tree above the ruins",
-                TabStop = false
-            };
-            Label artworkCaption = new()
-            {
-                Dock = DockStyle.Fill,
-                Text = "ROUNDTABLE HOLD",
-                TextAlign = ContentAlignment.MiddleCenter,
-                ForeColor = _goldColor,
-                BackColor = _panelColor,
-                Font = new Font("Segoe UI", 8F, FontStyle.Bold)
-            };
-            TableLayoutPanel artworkContent = new()
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 1,
-                RowCount = 2,
-                BackColor = _panelColor,
-                Padding = new Padding(2)
-            };
-            artworkContent.ColumnStyles.Add(
-                new ColumnStyle(SizeType.Percent, 100F));
-            artworkContent.RowStyles.Add(
-                new RowStyle(SizeType.Percent, 100F));
-            artworkContent.RowStyles.Add(
-                new RowStyle(SizeType.Absolute, 22F));
-            artworkContent.Controls.Add(artwork, 0, 0);
-            artworkContent.Controls.Add(artworkCaption, 0, 1);
-
-            Panel artworkFrame = new()
-            {
-                Dock = DockStyle.Fill,
-                BackColor = _goldColor,
-                Padding = new Padding(1),
-                Margin = new Padding(0, 12, 0, 0),
-                AccessibleName = "Roundtable Hold artwork"
-            };
-            artworkFrame.Controls.Add(artworkContent);
 
             Button overviewButton =
                 CreateNavigationButton(
@@ -486,9 +427,7 @@ namespace Roundtable_Hold_SCADA_HMI
             navigationPanel.Controls.Add(eventHistoryButton);
             navigationPanel.Controls.Add(systemButton);
 
-            sidebarLayout.Controls.Add(navigationPanel, 0, 0);
-            sidebarLayout.Controls.Add(artworkFrame, 0, 1);
-            _sidebarPanel.Controls.Add(sidebarLayout);
+            _sidebarPanel.Controls.Add(navigationPanel);
 
             // Highlight Overview when the application opens.
             SelectNavigationButton(overviewButton);
@@ -517,7 +456,7 @@ namespace Roundtable_Hold_SCADA_HMI
                 TextAlign = ContentAlignment.MiddleLeft,
                 Cursor = Cursors.Hand,
                 ForeColor = _primaryTextColor,
-                BackColor = _sidebarColor,
+                BackColor = Color.Transparent,
                 Font = new Font(
                     "Segoe UI",
                     10.5F
@@ -546,7 +485,7 @@ namespace Roundtable_Hold_SCADA_HMI
             if (_selectedNavigationButton != null)
             {
                 _selectedNavigationButton.BackColor =
-                    _sidebarColor;
+                    Color.Transparent;
 
                 _selectedNavigationButton.ForeColor =
                     _primaryTextColor;
@@ -3659,6 +3598,45 @@ namespace Roundtable_Hold_SCADA_HMI
             }
 
             _subscriptions.Clear();
+        }
+
+        private sealed class SidebarArtworkPanel : Panel
+        {
+            private readonly Image _artwork;
+
+            public SidebarArtworkPanel(Image artwork)
+            {
+                _artwork = artwork;
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+            }
+
+            protected override void OnPaintBackground(PaintEventArgs e)
+            {
+                base.OnPaintBackground(e);
+                if (ClientSize.Width <= 0 || ClientSize.Height <= 0)
+                {
+                    return;
+                }
+
+                float scale = Math.Max(
+                    (float)ClientSize.Width / _artwork.Width,
+                    (float)ClientSize.Height / _artwork.Height);
+                float imageWidth = _artwork.Width * scale;
+                float imageHeight = _artwork.Height * scale;
+                float imageLeft = ClientSize.Width / 2F - imageWidth * 0.7F;
+                float imageTop = (ClientSize.Height - imageHeight) / 2F;
+
+                e.Graphics.DrawImage(
+                    _artwork,
+                    imageLeft,
+                    imageTop,
+                    imageWidth,
+                    imageHeight);
+                using SolidBrush overlay = new(
+                    Color.FromArgb(185, 8, 18, 24));
+                e.Graphics.FillRectangle(overlay, ClientRectangle);
+            }
         }
 
         private sealed record RoomPageControls(
