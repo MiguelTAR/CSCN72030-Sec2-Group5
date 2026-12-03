@@ -12,7 +12,7 @@ namespace RoundtableHold.Tests;
 public sealed class RoomControlsAndLogisticsTests
 {
     [Fact]
-    public async Task DoorAndLightingCommandsUpdateTelemetryInEveryRoom()
+    public async Task DoorAndLightingControlsAreUnavailableInForgeAndAvailableInGrandHall()
     {
         RoundTableMessageBus messageBus = new();
         ForgeSystem forge = new(messageBus);
@@ -41,27 +41,46 @@ public sealed class RoomControlsAndLogisticsTests
 
             await WaitForValidTelemetryAsync(forge, chamber, hall);
 
+            Assert.DoesNotContain(
+                forge.GetTelemetry().Metrics,
+                metric => metric.Name is "Door" or "Lighting");
+
+            foreach (string command in new[] { "Open Door", "Lights Off" })
+            {
+                messageBus.Publish(CreateCommand(forge.DeviceId, command));
+                Assert.False(Assert.Single(commandResults).Success);
+                commandResults.Clear();
+            }
+
             foreach (var room in new (string DeviceId, Func<DeviceTelemetry> Telemetry)[]
             {
-                (forge.DeviceId, forge.GetTelemetry),
                 (chamber.DeviceId, chamber.GetTelemetry),
                 (hall.DeviceId, hall.GetTelemetry),
                 (library.DeviceId, library.GetTelemetry)
             })
             {
-                messageBus.Publish(CreateCommand(room.DeviceId, "Open Door"));
-                Assert.Equal(room.DeviceId, Assert.Single(commandResults).DeviceId);
-                Assert.True(commandResults[^1].Success);
-                commandResults.Clear();
-
-                messageBus.Publish(CreateCommand(room.DeviceId, "Lights Off"));
-                Assert.Equal(room.DeviceId, Assert.Single(commandResults).DeviceId);
-                Assert.True(commandResults[^1].Success);
-                commandResults.Clear();
+                foreach (string command in new[] { "Open Door", "Lights Off" })
+                {
+                    messageBus.Publish(CreateCommand(room.DeviceId, command));
+                    Assert.Equal(room.DeviceId, Assert.Single(commandResults).DeviceId);
+                    Assert.True(commandResults[^1].Success);
+                    commandResults.Clear();
+                }
 
                 Assert.Equal("Open", GetMetric(room.Telemetry(), "Door").Value);
                 Assert.Equal("Off", GetMetric(room.Telemetry(), "Lighting").Value);
             }
+
+            foreach (string command in new[] { "Close Door", "Lights On" })
+            {
+                messageBus.Publish(CreateCommand(hall.DeviceId, command));
+                Assert.Equal(hall.DeviceId, Assert.Single(commandResults).DeviceId);
+                Assert.True(commandResults[^1].Success);
+                commandResults.Clear();
+            }
+
+            Assert.Equal("Closed", GetMetric(hall.GetTelemetry(), "Door").Value);
+            Assert.Equal("On", GetMetric(hall.GetTelemetry(), "Lighting").Value);
         }
         finally
         {
@@ -133,6 +152,68 @@ public sealed class RoomControlsAndLogisticsTests
             messageBus.Publish(CreateCommand(forge.DeviceId, "Stop Production"));
             Assert.True(Assert.Single(commandResults).Success);
             Assert.Equal("Stopped", GetMetric(forge.GetTelemetry(), "Production").Value);
+        }
+        finally
+        {
+            forge.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task StopAndEmergencyStopPauseForgeTelemetryUntilProductionRestarts()
+    {
+        RoundTableMessageBus messageBus = new();
+        ForgeSystem forge = new(messageBus);
+        int forgeTelemetryCount = 0;
+        using IDisposable telemetrySubscription =
+            messageBus.Subscribe<TelemetryUpdatedMessage>(message =>
+            {
+                if (message.Telemetry.DeviceId == forge.DeviceId)
+                {
+                    Interlocked.Increment(ref forgeTelemetryCount);
+                }
+            });
+        using DeviceCommandRouter commandRouter = new(messageBus, [forge]);
+
+        try
+        {
+            forge.Initialize();
+            forge.StartMonitoring();
+            await WaitForTemperatureAsync(forge, 22);
+
+            messageBus.Publish(CreateCommand(forge.DeviceId, "Stop Production"));
+            Assert.Equal("Stopped", GetMetric(forge.GetTelemetry(), "Production").Value);
+
+            int stoppedTemperature = forge.Temperature;
+            int stoppedInventory = forge.IronInventory;
+            int telemetryCountAfterStop = forgeTelemetryCount;
+            await Task.Delay(TimeSpan.FromMilliseconds(3200));
+
+            Assert.Equal(stoppedTemperature, forge.Temperature);
+            Assert.Equal(stoppedInventory, forge.IronInventory);
+            Assert.Equal(telemetryCountAfterStop, forgeTelemetryCount);
+
+            messageBus.Publish(CreateCommand(forge.DeviceId, "Start Production"));
+            await WaitForTemperatureChangeAsync(forge, stoppedTemperature);
+            Assert.True(forge.IronInventory < stoppedInventory);
+
+            messageBus.Publish(CreateCommand(forge.DeviceId, "Emergency Stop"));
+            Assert.Equal(
+                "Emergency stopped",
+                GetMetric(forge.GetTelemetry(), "Production").Value);
+
+            int emergencyTemperature = forge.Temperature;
+            int emergencyInventory = forge.IronInventory;
+            int telemetryCountAfterEmergency = forgeTelemetryCount;
+            await Task.Delay(TimeSpan.FromMilliseconds(3200));
+
+            Assert.Equal(emergencyTemperature, forge.Temperature);
+            Assert.Equal(emergencyInventory, forge.IronInventory);
+            Assert.Equal(telemetryCountAfterEmergency, forgeTelemetryCount);
+
+            messageBus.Publish(CreateCommand(forge.DeviceId, "Start Production"));
+            await WaitForTemperatureChangeAsync(forge, emergencyTemperature);
+            Assert.Equal("Running", GetMetric(forge.GetTelemetry(), "Production").Value);
         }
         finally
         {
@@ -291,6 +372,34 @@ public sealed class RoomControlsAndLogisticsTests
         }
 
         Assert.All(modules, module => Assert.NotEqual(DeviceStatus.Offline, module.Status));
+    }
+
+    private static async Task WaitForTemperatureAsync(
+        ForgeSystem forge,
+        int expectedTemperature)
+    {
+        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+        while (forge.Temperature != expectedTemperature &&
+               DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.Equal(expectedTemperature, forge.Temperature);
+    }
+
+    private static async Task WaitForTemperatureChangeAsync(
+        ForgeSystem forge,
+        int previousTemperature)
+    {
+        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+        while (forge.Temperature == previousTemperature &&
+               DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.NotEqual(previousTemperature, forge.Temperature);
     }
 
     private static DeviceCommandMessage CreateCommand(string deviceId, string name) =>

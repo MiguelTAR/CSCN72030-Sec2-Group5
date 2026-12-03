@@ -1508,13 +1508,17 @@ namespace Roundtable_Hold_SCADA_HMI
             };
             Dictionary<string, (Label Label, string Caption)> valueLabels =
                 new(StringComparer.OrdinalIgnoreCase);
+            Button? emergencyButton = null;
 
-            AddOperationValue(values, valueLabels, "Door", "Door", 120);
-            AddOperationValue(values, valueLabels, "Lighting", "Lighting", 120);
-            AddRoomCommandButton(actions, deviceId, "Open Door", "Open Door", 110);
-            AddRoomCommandButton(actions, deviceId, "Close Door", "Close Door", 110);
-            AddRoomCommandButton(actions, deviceId, "Lights On", "Lights On", 90);
-            AddRoomCommandButton(actions, deviceId, "Lights Off", "Lights Off", 90);
+            if (deviceId != ForgeDeviceId)
+            {
+                AddOperationValue(values, valueLabels, "Door", "Door", 120);
+                AddOperationValue(values, valueLabels, "Lighting", "Lighting", 120);
+                AddRoomCommandButton(actions, deviceId, "Open Door", "Open Door", 110);
+                AddRoomCommandButton(actions, deviceId, "Close Door", "Close Door", 110);
+                AddRoomCommandButton(actions, deviceId, "Lights On", "Lights On", 90);
+                AddRoomCommandButton(actions, deviceId, "Lights Off", "Lights Off", 90);
+            }
 
             if (deviceId == ForgeDeviceId)
             {
@@ -1547,6 +1551,21 @@ namespace Roundtable_Hold_SCADA_HMI
                 AddRoomCommandButton(actions, deviceId, "Decrease Temperature", "Decrease Temperature", 160);
                 AddRoomCommandButton(actions, deviceId, "Start Production", "Start Production", 145);
                 AddRoomCommandButton(actions, deviceId, "Stop Production", "Stop Production", 135);
+                emergencyButton = CreateRoomCommandButton(
+                    deviceId,
+                    "Emergency",
+                    "Emergency Stop",
+                    118,
+                    height: 54,
+                    backColor: Color.FromArgb(150, 34, 34),
+                    borderColor: Color.FromArgb(235, 70, 70));
+                emergencyButton.Location = new Point(
+                    Math.Max(12, panel.ClientSize.Width - emergencyButton.Width - 12),
+                    53);
+                emergencyButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                emergencyButton.AccessibleName = "Emergency";
+                emergencyButton.AccessibleDescription =
+                    "Immediately stops Forge production.";
             }
             else if (deviceId == ChamberDeviceId)
             {
@@ -1589,11 +1608,30 @@ namespace Roundtable_Hold_SCADA_HMI
             panel.Controls.Add(values);
             panel.Controls.Add(actions);
             panel.Controls.Add(feedback);
+            if (emergencyButton is not null)
+            {
+                panel.Controls.Add(emergencyButton);
+            }
+
             panel.Resize += (_, _) =>
             {
-                values.Width = Math.Max(0, panel.ClientSize.Width - 20);
-                actions.Width = Math.Max(0, panel.ClientSize.Width - 20);
+                int reservedWidth = emergencyButton is null
+                    ? 0
+                    : emergencyButton.Width + 10;
+                int availableWidth = Math.Max(
+                    0,
+                    panel.ClientSize.Width - 20 - reservedWidth);
+                values.Width = availableWidth;
+                actions.Width = availableWidth;
                 feedback.Width = Math.Max(0, panel.ClientSize.Width - 24);
+                if (emergencyButton is not null)
+                {
+                    emergencyButton.Location = new Point(
+                        Math.Max(
+                            12,
+                            panel.ClientSize.Width - emergencyButton.Width - 12),
+                        53);
+                }
             };
 
             return new RoomOperationControls(panel, valueLabels, feedback);
@@ -1630,20 +1668,45 @@ namespace Roundtable_Hold_SCADA_HMI
             int width,
             Func<string>? parameter = null)
         {
+            parent.Controls.Add(
+                CreateRoomCommandButton(
+                    deviceId,
+                    caption,
+                    commandName,
+                    width,
+                    parameter));
+        }
+
+        private Button CreateRoomCommandButton(
+            string deviceId,
+            string caption,
+            string commandName,
+            int width,
+            Func<string>? parameter = null,
+            int height = 30,
+            Color? backColor = null,
+            Color? borderColor = null)
+        {
             Button button = new()
             {
                 Text = caption,
                 Width = width,
-                Height = 30,
+                Height = height,
                 FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(66, 62, 49),
+                BackColor = backColor ?? Color.FromArgb(66, 62, 49),
                 ForeColor = _primaryTextColor,
                 Font = new Font("Segoe UI", 8F, FontStyle.Bold),
                 Cursor = Cursors.Hand,
                 Margin = new Padding(3, 2, 3, 2)
             };
-            button.FlatAppearance.BorderColor = _goldColor;
+            button.FlatAppearance.BorderColor = borderColor ?? _goldColor;
             button.FlatAppearance.BorderSize = 1;
+            if (backColor.HasValue)
+            {
+                button.FlatAppearance.MouseOverBackColor =
+                    Color.FromArgb(180, 45, 45);
+            }
+
             button.Click += (_, _) =>
             {
                 _messageBus.Publish(new DeviceCommandMessage
@@ -1654,7 +1717,7 @@ namespace Roundtable_Hold_SCADA_HMI
                     Timestamp = DateTime.Now
                 });
             };
-            parent.Controls.Add(button);
+            return button;
         }
 
         private void UpdateRoomOperationValues(

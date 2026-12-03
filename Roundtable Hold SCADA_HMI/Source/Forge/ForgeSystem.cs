@@ -10,7 +10,6 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
 {
     private readonly IMessageBus _messageBus;
     private readonly object _sync = new();
-    private readonly RoomControlState _roomControls = new();
     private readonly IDisposable _deliverySubscription;
     private readonly HashSet<Guid> _processedDeliveries = new();
     private string[] _csvLines = Array.Empty<string>();
@@ -18,6 +17,7 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
     private bool _isMonitoring;
     private bool _manualMode;
     private bool _hasValidData;
+    private long _monitoringGeneration;
     private int _ironInventory;
     private int _smokeLevelPpm;
     private string _ironInventoryStatus = "Normal";
@@ -129,18 +129,20 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
 
     public void StartMonitoring()
     {
-        StopMonitoring();
         lock (_sync)
         {
-            _isMonitoring = true;
-            if (_csvLines.Length > 1)
+            if (_isMonitoring || _csvLines.Length <= 1)
             {
-                _timer = new System.Threading.Timer(
-                    _ => ReadNextRow(),
-                    null,
-                    TimeSpan.Zero,
-                    TimeSpan.FromSeconds(3));
+                return;
             }
+
+            _isMonitoring = true;
+            long generation = ++_monitoringGeneration;
+            _timer = new System.Threading.Timer(
+                _ => ReadNextRow(generation),
+                null,
+                TimeSpan.Zero,
+                TimeSpan.FromSeconds(3));
         }
     }
 
@@ -149,6 +151,7 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
         lock (_sync)
         {
             _isMonitoring = false;
+            _monitoringGeneration++;
             _timer?.Dispose();
             _timer = null;
         }
@@ -165,15 +168,11 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
                 ? $"Temperature: {Temperature}C{target} | Fuel Level: {FuelLevel}% | " +
                   $"Equipment Health: {EquipmentHealth}% | " +
                   $"Production Status: {FormatProductionStatus(ProductionStatus)} | " +
-                  $"Smoke: {_smokeLevelPpm} ppm | Door: {_roomControls.DoorState} | " +
-                  $"Lighting: {(_roomControls.LightingOn ? "On" : "Off")} | " +
-                  $"Iron: {GetIronWeightKg()} kg"
+                  $"Smoke: {_smokeLevelPpm} ppm | Iron: {GetIronWeightKg()} kg"
                 : $"{_dataError} | Temperature: {Temperature}C{target} | " +
                   $"Fuel Level: {FuelLevel}% | Equipment Health: {EquipmentHealth}% | " +
                   $"Production Status: {FormatProductionStatus(ProductionStatus)} | " +
-                  $"Smoke: {_smokeLevelPpm} ppm | Door: {_roomControls.DoorState} | " +
-                  $"Lighting: {(_roomControls.LightingOn ? "On" : "Off")} | " +
-                  $"Iron: {GetIronWeightKg()} kg";
+                  $"Smoke: {_smokeLevelPpm} ppm | Iron: {GetIronWeightKg()} kg";
 
             return new DeviceTelemetry
             {
@@ -252,9 +251,7 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
                             string.Empty,
                             null,
                             _smokeStatus)
-                    }
-                    .Concat(_roomControls.CreateMetrics(Status))
-                    .ToArray()
+                    }.ToArray()
                     : Array.Empty<TelemetryMetric>(),
                 Timestamp = DateTime.Now
             };
@@ -282,9 +279,20 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
 
     public void ReadNextRow()
     {
+        long generation;
         lock (_sync)
         {
-            if (!_isMonitoring)
+            generation = _monitoringGeneration;
+        }
+
+        ReadNextRow(generation);
+    }
+
+    private void ReadNextRow(long generation)
+    {
+        lock (_sync)
+        {
+            if (!_isMonitoring || generation != _monitoringGeneration)
             {
                 return;
             }
@@ -334,6 +342,7 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
                 if (ProductionStatus == "emergency_stopped")
                 {
                     _manualMode = true;
+                    StopMonitoring();
                 }
             }
 
@@ -343,9 +352,8 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
             }
 
             CheckStatus();
+            PublishTelemetry();
         }
-
-        PublishTelemetry();
     }
 
     public void CheckStatus()
@@ -430,19 +438,10 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
 
         string result;
         bool publishTelemetry = false;
+        bool resumeMonitoring = false;
         lock (_sync)
         {
-            if (_roomControls.TryExecuteCommand(command.CommandName, out string roomControlResult))
-            {
-                if (!_hasValidData)
-                {
-                    return CreateCommandResult(command, false, "Failure: Forge is offline.");
-                }
-
-                result = roomControlResult;
-                publishTelemetry = true;
-            }
-            else if (command.CommandName == "Set Target Temperature")
+            if (command.CommandName == "Set Target Temperature")
             {
                 if (!int.TryParse(
                         command.Parameter,
@@ -488,7 +487,8 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
                 result = $"Target temperature changed to {requestedTarget} C.";
                 publishTelemetry = true;
             }
-            else if (command.CommandName is "Start Production" or "Stop Production")
+            else if (command.CommandName is
+                "Start Production" or "Stop Production" or "Emergency Stop")
             {
                 if (!_hasValidData)
                 {
@@ -496,9 +496,19 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
                 }
 
                 _manualMode = true;
-                ProductionStatus = command.CommandName == "Start Production"
-                    ? "active"
-                    : "stopped";
+                if (command.CommandName == "Start Production")
+                {
+                    ProductionStatus = "active";
+                    resumeMonitoring = true;
+                }
+                else
+                {
+                    ProductionStatus = command.CommandName == "Emergency Stop"
+                        ? "emergency_stopped"
+                        : "stopped";
+                    StopMonitoring();
+                }
+
                 result = $"Production is now {FormatProductionStatus(ProductionStatus)}.";
                 publishTelemetry = true;
             }
@@ -519,6 +529,11 @@ internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDispos
         if (publishTelemetry)
         {
             PublishTelemetry();
+        }
+
+        if (resumeMonitoring)
+        {
+            StartMonitoring();
         }
 
         return CreateCommandResult(command, true, result);
