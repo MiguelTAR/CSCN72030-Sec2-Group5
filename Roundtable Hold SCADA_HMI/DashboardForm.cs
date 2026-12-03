@@ -3688,6 +3688,7 @@ namespace Roundtable_Hold_SCADA_HMI
             private readonly Color _overlayColor;
             private readonly float _horizontalFocus;
             private Image? _artwork;
+            private Bitmap? _renderedArtwork;
 
             public ArtworkPanel(
                 Image? artwork,
@@ -3703,13 +3704,48 @@ namespace Roundtable_Hold_SCADA_HMI
 
             public void SetArtwork(Image? artwork)
             {
+                if (ReferenceEquals(_artwork, artwork))
+                {
+                    return;
+                }
+
                 _artwork = artwork;
+                UpdateArtworkCache();
                 Invalidate(true);
+            }
+
+            protected override void OnSizeChanged(EventArgs e)
+            {
+                base.OnSizeChanged(e);
+                UpdateArtworkCache();
             }
 
             protected override void OnPaintBackground(PaintEventArgs e)
             {
                 base.OnPaintBackground(e);
+                if (_renderedArtwork is null)
+                {
+                    return;
+                }
+
+                e.Graphics.DrawImageUnscaled(_renderedArtwork, Point.Empty);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    _renderedArtwork?.Dispose();
+                    _renderedArtwork = null;
+                }
+
+                base.Dispose(disposing);
+            }
+
+            private void UpdateArtworkCache()
+            {
+                _renderedArtwork?.Dispose();
+                _renderedArtwork = null;
                 if (_artwork is null ||
                     ClientSize.Width <= 0 ||
                     ClientSize.Height <= 0)
@@ -3717,23 +3753,40 @@ namespace Roundtable_Hold_SCADA_HMI
                     return;
                 }
 
-                float scale = Math.Max(
-                    (float)ClientSize.Width / _artwork.Width,
-                    (float)ClientSize.Height / _artwork.Height);
-                float imageWidth = _artwork.Width * scale;
-                float imageHeight = _artwork.Height * scale;
-                float imageLeft =
-                    ClientSize.Width / 2F - imageWidth * _horizontalFocus;
-                float imageTop = (ClientSize.Height - imageHeight) / 2F;
+                Bitmap renderedArtwork = new(ClientSize.Width, ClientSize.Height);
+                try
+                {
+                    using Graphics graphics = Graphics.FromImage(renderedArtwork);
+                    float scale = Math.Max(
+                        (float)ClientSize.Width / _artwork.Width,
+                        (float)ClientSize.Height / _artwork.Height);
+                    float imageWidth = _artwork.Width * scale;
+                    float imageHeight = _artwork.Height * scale;
+                    float imageLeft =
+                        ClientSize.Width / 2F - imageWidth * _horizontalFocus;
+                    float imageTop = (ClientSize.Height - imageHeight) / 2F;
 
-                e.Graphics.DrawImage(
-                    _artwork,
-                    imageLeft,
-                    imageTop,
-                    imageWidth,
-                    imageHeight);
-                using SolidBrush overlay = new(_overlayColor);
-                e.Graphics.FillRectangle(overlay, ClientRectangle);
+                    graphics.DrawImage(
+                        _artwork,
+                        imageLeft,
+                        imageTop,
+                        imageWidth,
+                        imageHeight);
+                    using SolidBrush overlay = new(_overlayColor);
+                    graphics.FillRectangle(
+                        overlay,
+                        0,
+                        0,
+                        ClientSize.Width,
+                        ClientSize.Height);
+                }
+                catch
+                {
+                    renderedArtwork.Dispose();
+                    throw;
+                }
+
+                _renderedArtwork = renderedArtwork;
             }
         }
 
