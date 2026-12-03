@@ -3704,7 +3704,7 @@ namespace Roundtable_Hold_SCADA_HMI
             public void SetArtwork(Image? artwork)
             {
                 _artwork = artwork;
-                Invalidate();
+                Invalidate(true);
             }
 
             protected override void OnPaintBackground(PaintEventArgs e)
