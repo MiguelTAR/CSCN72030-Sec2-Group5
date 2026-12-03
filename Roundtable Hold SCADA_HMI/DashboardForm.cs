@@ -82,9 +82,10 @@ namespace Roundtable_Hold_SCADA_HMI
         private Panel _sidebarPanel = null!;
 
         private Image? _sidebarArtwork;
+        private Image? _overviewArtwork;
 
         // Main application content area.
-        private Panel _contentPanel = null!;
+        private ArtworkPanel _contentPanel = null!;
 
         // Area where each page's content appears.
         private Panel _pageBodyPanel = null!;
@@ -350,9 +351,12 @@ namespace Roundtable_Hold_SCADA_HMI
                 AppContext.BaseDirectory,
                 "Assets",
                 "ErdtreeSidebar.png");
-            _sidebarArtwork = LoadSidebarArtwork(artworkPath);
+            _sidebarArtwork = LoadArtwork(artworkPath);
 
-            _sidebarPanel = new SidebarArtworkPanel(_sidebarArtwork)
+            _sidebarPanel = new ArtworkPanel(
+                _sidebarArtwork,
+                Color.FromArgb(185, 8, 18, 24),
+                0.7F)
             {
                 Dock = DockStyle.Left,
                 Width = 230,
@@ -433,7 +437,7 @@ namespace Roundtable_Hold_SCADA_HMI
             SelectNavigationButton(overviewButton);
         }
 
-        private static Image LoadSidebarArtwork(string imagePath)
+        private static Image LoadArtwork(string imagePath)
         {
             using Image source = Image.FromFile(imagePath);
             return new Bitmap(source);
@@ -508,7 +512,16 @@ namespace Roundtable_Hold_SCADA_HMI
         // Creates the main content area where each page's content appears.
         private void BuildContentArea()
         {
-            _contentPanel = new Panel
+            string artworkPath = Path.Combine(
+                AppContext.BaseDirectory,
+                "Assets",
+                "EldenRingOverviewBackground.png");
+            _overviewArtwork = LoadArtwork(artworkPath);
+
+            _contentPanel = new ArtworkPanel(
+                null,
+                Color.FromArgb(155, 8, 18, 24),
+                0.5F)
             {
                 Dock = DockStyle.Fill,
                 BackColor = _backgroundColor,
@@ -587,6 +600,8 @@ namespace Roundtable_Hold_SCADA_HMI
 
             // Remove the previous page content.
             ClearPageBody();
+            _contentPanel.SetArtwork(_overviewArtwork);
+            _pageBodyPanel.BackColor = Color.Transparent;
 
             // The main overview uses two rows:
             // Row 1 = map and room cards
@@ -594,7 +609,7 @@ namespace Roundtable_Hold_SCADA_HMI
             TableLayoutPanel overviewLayout = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                BackColor = _backgroundColor,
+                BackColor = Color.Transparent,
                 Padding = new Padding(12),
 
                 ColumnCount = 2,
@@ -1296,6 +1311,8 @@ namespace Roundtable_Hold_SCADA_HMI
 
         private void ClearPageBody()
         {
+            _contentPanel.SetArtwork(null);
+            _pageBodyPanel.BackColor = _panelColor;
             _roomPages.Clear();
             _eventHistoryPage = null;
             _diagnosticsPage = null;
@@ -1508,13 +1525,17 @@ namespace Roundtable_Hold_SCADA_HMI
             };
             Dictionary<string, (Label Label, string Caption)> valueLabels =
                 new(StringComparer.OrdinalIgnoreCase);
+            Button? emergencyButton = null;
 
-            AddOperationValue(values, valueLabels, "Door", "Door", 120);
-            AddOperationValue(values, valueLabels, "Lighting", "Lighting", 120);
-            AddRoomCommandButton(actions, deviceId, "Open Door", "Open Door", 110);
-            AddRoomCommandButton(actions, deviceId, "Close Door", "Close Door", 110);
-            AddRoomCommandButton(actions, deviceId, "Lights On", "Lights On", 90);
-            AddRoomCommandButton(actions, deviceId, "Lights Off", "Lights Off", 90);
+            if (deviceId != ForgeDeviceId)
+            {
+                AddOperationValue(values, valueLabels, "Door", "Door", 120);
+                AddOperationValue(values, valueLabels, "Lighting", "Lighting", 120);
+                AddRoomCommandButton(actions, deviceId, "Open Door", "Open Door", 110);
+                AddRoomCommandButton(actions, deviceId, "Close Door", "Close Door", 110);
+                AddRoomCommandButton(actions, deviceId, "Lights On", "Lights On", 90);
+                AddRoomCommandButton(actions, deviceId, "Lights Off", "Lights Off", 90);
+            }
 
             if (deviceId == ForgeDeviceId)
             {
@@ -1547,6 +1568,21 @@ namespace Roundtable_Hold_SCADA_HMI
                 AddRoomCommandButton(actions, deviceId, "Decrease Temperature", "Decrease Temperature", 160);
                 AddRoomCommandButton(actions, deviceId, "Start Production", "Start Production", 145);
                 AddRoomCommandButton(actions, deviceId, "Stop Production", "Stop Production", 135);
+                emergencyButton = CreateRoomCommandButton(
+                    deviceId,
+                    "Emergency",
+                    "Emergency Stop",
+                    118,
+                    height: 54,
+                    backColor: Color.FromArgb(150, 34, 34),
+                    borderColor: Color.FromArgb(235, 70, 70));
+                emergencyButton.Location = new Point(
+                    Math.Max(12, panel.ClientSize.Width - emergencyButton.Width - 12),
+                    53);
+                emergencyButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                emergencyButton.AccessibleName = "Emergency";
+                emergencyButton.AccessibleDescription =
+                    "Immediately stops Forge production.";
             }
             else if (deviceId == ChamberDeviceId)
             {
@@ -1589,11 +1625,30 @@ namespace Roundtable_Hold_SCADA_HMI
             panel.Controls.Add(values);
             panel.Controls.Add(actions);
             panel.Controls.Add(feedback);
+            if (emergencyButton is not null)
+            {
+                panel.Controls.Add(emergencyButton);
+            }
+
             panel.Resize += (_, _) =>
             {
-                values.Width = Math.Max(0, panel.ClientSize.Width - 20);
-                actions.Width = Math.Max(0, panel.ClientSize.Width - 20);
+                int reservedWidth = emergencyButton is null
+                    ? 0
+                    : emergencyButton.Width + 10;
+                int availableWidth = Math.Max(
+                    0,
+                    panel.ClientSize.Width - 20 - reservedWidth);
+                values.Width = availableWidth;
+                actions.Width = availableWidth;
                 feedback.Width = Math.Max(0, panel.ClientSize.Width - 24);
+                if (emergencyButton is not null)
+                {
+                    emergencyButton.Location = new Point(
+                        Math.Max(
+                            12,
+                            panel.ClientSize.Width - emergencyButton.Width - 12),
+                        53);
+                }
             };
 
             return new RoomOperationControls(panel, valueLabels, feedback);
@@ -1630,20 +1685,45 @@ namespace Roundtable_Hold_SCADA_HMI
             int width,
             Func<string>? parameter = null)
         {
+            parent.Controls.Add(
+                CreateRoomCommandButton(
+                    deviceId,
+                    caption,
+                    commandName,
+                    width,
+                    parameter));
+        }
+
+        private Button CreateRoomCommandButton(
+            string deviceId,
+            string caption,
+            string commandName,
+            int width,
+            Func<string>? parameter = null,
+            int height = 30,
+            Color? backColor = null,
+            Color? borderColor = null)
+        {
             Button button = new()
             {
                 Text = caption,
                 Width = width,
-                Height = 30,
+                Height = height,
                 FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(66, 62, 49),
+                BackColor = backColor ?? Color.FromArgb(66, 62, 49),
                 ForeColor = _primaryTextColor,
                 Font = new Font("Segoe UI", 8F, FontStyle.Bold),
                 Cursor = Cursors.Hand,
                 Margin = new Padding(3, 2, 3, 2)
             };
-            button.FlatAppearance.BorderColor = _goldColor;
+            button.FlatAppearance.BorderColor = borderColor ?? _goldColor;
             button.FlatAppearance.BorderSize = 1;
+            if (backColor.HasValue)
+            {
+                button.FlatAppearance.MouseOverBackColor =
+                    Color.FromArgb(180, 45, 45);
+            }
+
             button.Click += (_, _) =>
             {
                 _messageBus.Publish(new DeviceCommandMessage
@@ -1654,7 +1734,7 @@ namespace Roundtable_Hold_SCADA_HMI
                     Timestamp = DateTime.Now
                 });
             };
-            parent.Controls.Add(button);
+            return button;
         }
 
         private void UpdateRoomOperationValues(
@@ -3584,8 +3664,11 @@ namespace Roundtable_Hold_SCADA_HMI
             object? sender,
             FormClosingEventArgs e)
         {
+            _contentPanel.SetArtwork(null);
             _sidebarArtwork?.Dispose();
             _sidebarArtwork = null;
+            _overviewArtwork?.Dispose();
+            _overviewArtwork = null;
             _overviewActivityTimer?.Stop();
             _overviewActivityTimer?.Dispose();
             _overviewActivityTimer = null;
@@ -3600,21 +3683,36 @@ namespace Roundtable_Hold_SCADA_HMI
             _subscriptions.Clear();
         }
 
-        private sealed class SidebarArtworkPanel : Panel
+        private sealed class ArtworkPanel : Panel
         {
-            private readonly Image _artwork;
+            private readonly Color _overlayColor;
+            private readonly float _horizontalFocus;
+            private Image? _artwork;
 
-            public SidebarArtworkPanel(Image artwork)
+            public ArtworkPanel(
+                Image? artwork,
+                Color overlayColor,
+                float horizontalFocus)
             {
                 _artwork = artwork;
+                _overlayColor = overlayColor;
+                _horizontalFocus = horizontalFocus;
                 DoubleBuffered = true;
                 ResizeRedraw = true;
+            }
+
+            public void SetArtwork(Image? artwork)
+            {
+                _artwork = artwork;
+                Invalidate();
             }
 
             protected override void OnPaintBackground(PaintEventArgs e)
             {
                 base.OnPaintBackground(e);
-                if (ClientSize.Width <= 0 || ClientSize.Height <= 0)
+                if (_artwork is null ||
+                    ClientSize.Width <= 0 ||
+                    ClientSize.Height <= 0)
                 {
                     return;
                 }
@@ -3624,7 +3722,8 @@ namespace Roundtable_Hold_SCADA_HMI
                     (float)ClientSize.Height / _artwork.Height);
                 float imageWidth = _artwork.Width * scale;
                 float imageHeight = _artwork.Height * scale;
-                float imageLeft = ClientSize.Width / 2F - imageWidth * 0.7F;
+                float imageLeft =
+                    ClientSize.Width / 2F - imageWidth * _horizontalFocus;
                 float imageTop = (ClientSize.Height - imageHeight) / 2F;
 
                 e.Graphics.DrawImage(
@@ -3633,8 +3732,7 @@ namespace Roundtable_Hold_SCADA_HMI
                     imageTop,
                     imageWidth,
                     imageHeight);
-                using SolidBrush overlay = new(
-                    Color.FromArgb(185, 8, 18, 24));
+                using SolidBrush overlay = new(_overlayColor);
                 e.Graphics.FillRectangle(overlay, ClientRectangle);
             }
         }
