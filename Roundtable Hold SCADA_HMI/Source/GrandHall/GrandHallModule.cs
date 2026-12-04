@@ -1,214 +1,429 @@
-﻿
-using System;
-using System.IO;
-using System.Threading;
+using System.Globalization;
+using Roundtable_Hold_SCADA_HMI.Source.Communication;
 using Roundtable_Hold_SCADA_HMI.Source.Interfaces;
+using Roundtable_Hold_SCADA_HMI.Source.Messages;
 using Roundtable_Hold_SCADA_HMI.Source.Models;
 
-namespace Roundtable_Hold_SCADA_HMI.Source.GrandHall
+namespace Roundtable_Hold_SCADA_HMI.Source.GrandHall;
+
+public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
 {
-    public class GrandHallModule : IDeviceModule
+    private readonly IMessageBus _messageBus;
+    private readonly object _sync = new();
+    private readonly RoomControlState _roomControls = new();
+    private string[] _records = Array.Empty<string>();
+    private int _index = 1;
+    private System.Threading.Timer? _timer;
+    private int _occupancy;
+    private int _smokeLevelPpm;
+    private string _threat = "Low";
+    private string _connection = "Offline";
+    private bool _emergency;
+    private string? _threatOverride;
+    private bool? _emergencyOverride;
+    private string _summary = "Waiting for data";
+    private DeviceStatus _lastPublishedAlarmStatus = DeviceStatus.Normal;
+    private bool _hasValidData;
+
+    public string DeviceId => "HALL-001";
+    public string DeviceName => "Grand Hall";
+
+    public DeviceStatus Status { get; private set; } = DeviceStatus.Offline;
+
+    public GrandHallModule(IMessageBus messageBus)
     {
-        public string DeviceId => "GRANDHALL-001";
-        public string DeviceName => "Grand Hall";
+        _messageBus = messageBus ??
+            throw new ArgumentNullException(nameof(messageBus));
+    }
 
-        public DeviceStatus Status { get; private set; }
-            = DeviceStatus.Offline;
+    public void Initialize()
+    {
+        _hasValidData = false;
+        _smokeLevelPpm = 0;
+        _smokeAlarmActive = false;
+        _lastPublishedAlarmStatus = DeviceStatus.Normal;
+        string path = Path.Combine(
+            AppContext.BaseDirectory,
+            "Source",
+            "GrandHall",
+            "GrandHallData.csv");
 
-        private string[] records = Array.Empty<string>();
-        private int index = 1;
-        private System.Threading.Timer? timer;
-        private readonly object sync = new object();
-
-        private int occupancy;
-        private int lighting;
-        private string door = "Closed";
-        private string threat = "Low";
-        private string connection = "Offline";
-        private bool emergency;
-
-        private string? doorOverride;
-        private int? lightingOverride;
-        private string? threatOverride;
-        private bool? emergencyOverride;
-
-        private string summary = "Waiting for data";
-
-        public void Initialize()
+        try
         {
-            string path = Path.Combine(
-                AppContext.BaseDirectory,
-                "Source", "GrandHall", "GrandHallData.csv");
-
             if (File.Exists(path))
             {
-                records = File.ReadAllLines(path);
-                index = 1;
+                _records = File.ReadAllLines(path);
+                _index = 1;
+                _summary = _records.Length > 1
+                    ? "Waiting for data"
+                    : "CSV file contains no data rows";
+                Status = DeviceStatus.Offline;
             }
             else
             {
-                summary = "CSV file not found";
+                _summary = "CSV file not found";
                 Status = DeviceStatus.Offline;
             }
         }
-
-        public void StartMonitoring()
+        catch (IOException ex)
         {
-            StopMonitoring();
+            _records = Array.Empty<string>();
+            _summary = $"Cannot read CSV file: {ex.Message}";
+            Status = DeviceStatus.Offline;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            _records = Array.Empty<string>();
+            _summary = $"Cannot read CSV file: {ex.Message}";
+            Status = DeviceStatus.Offline;
+        }
 
-            if (records.Length > 1)
+        PublishTelemetry();
+    }
+
+    public void StartMonitoring()
+    {
+        StopMonitoring();
+
+        if (_records.Length > 1)
+        {
+            _timer = new System.Threading.Timer(
+                ReadData,
+                null,
+                TimeSpan.Zero,
+                TimeSpan.FromSeconds(3));
+        }
+    }
+
+    public void StopMonitoring()
+    {
+        _timer?.Dispose();
+        _timer = null;
+    }
+
+    private void ReadData(object? state)
+    {
+        AlarmRaisedMessage? smokeAlarm = null;
+        AlarmClearedMessage? smokeCleared = null;
+        lock (_sync)
+        {
+            if (_records.Length <= 1)
             {
-                timer = new System.Threading.Timer(ReadData, null, 0, 3000);
+                return;
             }
-        }
 
-        public void StopMonitoring()
-        {
-            timer?.Dispose();
-            timer = null;
-        }
-
-        private void ReadData(object? state)
-        {
-            lock (sync)
+            if (_index >= _records.Length)
             {
-                if (records.Length <= 1)
-                    return;
+                _index = 1;
+            }
 
-                if (index >= records.Length)
-                    index = 1;
+            string[] data = _records[_index].Split(',');
+            _index++;
 
-                string[] data = records[index].Split(',');
-                index++;
-
-                if (data.Length != 6 ||
-                    !int.TryParse(data[0], out int count) ||
-                    !int.TryParse(data[3], out int light) ||
-                    !bool.TryParse(data[4], out bool alarm))
-                {
-                    connection = "Offline";
-                    Status = DeviceStatus.Offline;
-                    summary = "Invalid CSV data";
-                    return;
-                }
-
-                occupancy = count;
-                door = doorOverride ?? data[1].Trim();
-                threat = threatOverride ?? data[2].Trim();
-                lighting = lightingOverride ?? light;
-                emergency = alarm || (emergencyOverride ?? false);
-                connection = data[5].Trim();
+            if (data.Length is not (6 or 7) ||
+                !int.TryParse(data[0], out int occupancy) ||
+                !int.TryParse(data[3], out int lighting) ||
+                !bool.TryParse(data[4], out bool emergency) ||
+                (data.Length == 7 &&
+                    (!int.TryParse(data[6], out int parsedSmokeLevel) ||
+                     parsedSmokeLevel is < 0 or > 1000)) ||
+                occupancy < 0 ||
+                lighting is < 0 or > 100 ||
+                data[1].Trim() is not
+                    ("Open" or "Closed" or "Unlocked" or "Locked" or "ForcedOpen") ||
+                data[2].Trim() is not ("Low" or "Medium" or "High") ||
+                data[5].Trim() is not ("Online" or "Offline"))
+            {
+                _connection = "Offline";
+                Status = DeviceStatus.Offline;
+                _summary = "Invalid CSV data";
+            }
+            else
+            {
+                int smokeLevel = data.Length == 7
+                    ? int.Parse(data[6], CultureInfo.InvariantCulture)
+                    : 0;
+                _occupancy = occupancy;
+                _smokeLevelPpm = smokeLevel;
+                _hasValidData = true;
+                _roomControls.UpdateFromSensors(data[1].Trim(), lighting > 0);
+                _threat = _threatOverride ?? data[2].Trim();
+                _emergency = emergency || (_emergencyOverride ?? false);
+                _connection = data[5].Trim();
 
                 UpdateStatus();
-            }
-        }
-
-        private void UpdateStatus()
-        {
-            if (connection == "Offline")
-                Status = DeviceStatus.Offline;
-            else if (emergency || threat == "High" ||
-                     door == "ForcedOpen")
-                Status = DeviceStatus.Critical;
-            else if (threat == "Medium" ||
-                     occupancy > 20 || lighting < 40)
-                Status = DeviceStatus.Warning;
-            else
-                Status = DeviceStatus.Normal;
-
-            summary =
-                $"Occupancy: {occupancy}, " +
-                $"Door: {door}, " +
-                $"Threat: {threat}, " +
-                $"Lighting: {lighting}%, " +
-                $"Emergency: {emergency}, " +
-                $"Connection: {connection}";
-        }
-
-        public string GetAlarm()
-        {
-            lock (sync)
-            {
-                if (Status == DeviceStatus.Critical)
-                    return "CRITICAL: Security or emergency alarm";
-
-                if (Status == DeviceStatus.Warning)
-                    return "WARNING: Abnormal Grand Hall condition";
-
-                if (Status == DeviceStatus.Offline)
-                    return "OFFLINE: Grand Hall unavailable";
-
-                return "No active alarms";
-            }
-        }
-
-        public string ExecuteCommand(string command)
-        {
-            lock (sync)
-            {
-                if (Status == DeviceStatus.Offline)
-                    return "Failure: Grand Hall is offline.";
-                if (Status == DeviceStatus.Critical &&
-    (command == "Open Door" || command == "Lights Off"))
+                if (_smokeLevelPpm > SmokeThresholds.WarningPpm && !_smokeAlarmActive)
                 {
-                    return "Failure: Command blocked during critical conditions.";
+                    _smokeAlarmActive = true;
+                    smokeAlarm = new AlarmRaisedMessage
+                    {
+                        AlarmId = $"{DeviceId}:status",
+                        DeviceId = DeviceId,
+                        DeviceName = DeviceName,
+                        Severity = _smokeLevelPpm >= SmokeThresholds.CriticalPpm
+                            ? "Critical"
+                            : "Warning",
+                        Description = $"Smoke level exceeded threshold: {_smokeLevelPpm} ppm.",
+                        Timestamp = DateTime.Now
+                    };
                 }
+                else if (_smokeLevelPpm <= SmokeThresholds.WarningPpm && _smokeAlarmActive)
+                {
+                    _smokeAlarmActive = false;
+                    smokeCleared = new AlarmClearedMessage(
+                        DeviceId,
+                        DeviceName,
+                        "Smoke threshold",
+                        $"Smoke level returned to normal: {_smokeLevelPpm} ppm.",
+                        DateTime.Now,
+                        $"{DeviceId}:status");
+                }
+            }
+        }
+
+        if (smokeCleared is not null)
+        {
+            _messageBus.Publish(smokeCleared);
+        }
+
+        PublishTelemetry(smokeAlarm);
+    }
+
+    private void UpdateStatus()
+    {
+        if (_connection == "Offline")
+        {
+            Status = DeviceStatus.Offline;
+        }
+        else if (_emergency ||
+                 _threat == "High" ||
+                 _roomControls.DoorForcedOpen ||
+                 _smokeLevelPpm >= SmokeThresholds.CriticalPpm)
+        {
+            Status = DeviceStatus.Critical;
+        }
+        else if (_threat == "Medium" ||
+                 _occupancy > 20 ||
+                 _smokeLevelPpm > SmokeThresholds.WarningPpm)
+        {
+            Status = DeviceStatus.Warning;
+        }
+        else
+        {
+            Status = DeviceStatus.Normal;
+        }
+
+        _summary =
+            $"Occupancy: {_occupancy}, " +
+            $"Door: {_roomControls.DoorState}, " +
+            $"Threat: {_threat}, " +
+            $"Lighting: {(_roomControls.LightingOn ? "On" : "Off")}, " +
+            $"Smoke: {_smokeLevelPpm} ppm, " +
+            $"Emergency: {_emergency}, " +
+            $"Connection: {_connection}";
+    }
+
+    public string GetAlarm()
+    {
+        lock (_sync)
+        {
+            return Status switch
+            {
+                DeviceStatus.Critical => "CRITICAL: Security or emergency alarm",
+                DeviceStatus.Warning => "WARNING: Abnormal Grand Hall condition",
+                DeviceStatus.Offline => "OFFLINE: Grand Hall unavailable",
+                _ => "No active alarms"
+            };
+        }
+    }
+
+    public string ExecuteCommand(string command)
+    {
+        bool resetControls = false;
+        string result;
+
+        lock (_sync)
+        {
+            if (Status == DeviceStatus.Offline)
+            {
+                return "Failure: Grand Hall is offline.";
+            }
+            if (Status == DeviceStatus.Critical &&
+    (command == "Open Door" || command == "Lights Off"))
+{
+    return "Failure: Command blocked during critical conditions.";
+}
+            if (_roomControls.TryExecuteCommand(command, out result))
+            {
+                UpdateStatus();
+            }
+            else
+            {
                 switch (command)
                 {
-                    case "Open Door":
-                        doorOverride = door = "Open";
-                        break;
-
-                    case "Close Door":
-                        doorOverride = door = "Closed";
-                        break;
-
-                    case "Lights On":
-                        lightingOverride = lighting = 100;
-                        break;
-
-                    case "Lights Off":
-                        lightingOverride = lighting = 0;
-                        break;
-
                     case "Activate Alert":
-                        threatOverride = threat = "High";
+                        _threatOverride = _threat = "High";
                         break;
-
                     case "Activate Emergency":
-                        emergencyOverride = emergency = true;
+                        _emergencyOverride = _emergency = true;
                         break;
-
                     case "Reset Controls":
-                        doorOverride = null;
-                        lightingOverride = null;
-                        threatOverride = null;
-                        emergencyOverride = null;
-                        ReadData(null);
-                        return "Success: Simulation controls reset.";
-
+                        _roomControls.ResetSensorOverrides();
+                        _threatOverride = null;
+                        _emergencyOverride = null;
+                        resetControls = true;
+                        break;
                     default:
                         return "Failure: Unknown command.";
                 }
+            }
 
+            if (resetControls)
+            {
+                result = "Success: Simulation controls reset.";
+            }
+            else
+            {
                 UpdateStatus();
-                return "Success: " + command + " executed.";
+                result = "Success: " + command + " executed.";
             }
         }
 
-        public DeviceTelemetry GetTelemetry()
+        if (resetControls)
         {
-            lock (sync)
+            ReadData(null);
+        }
+        else
+        {
+            PublishTelemetry();
+        }
+
+        return result;
+    }
+
+    public CommandResultMessage HandleCommand(DeviceCommandMessage command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+
+        string result = ExecuteCommand(command.CommandName);
+        return new CommandResultMessage
+        {
+            DeviceId = DeviceId,
+            CommandName = command.CommandName,
+            Success = result.StartsWith("Success:", StringComparison.Ordinal),
+            ResultMessage = result,
+            Timestamp = DateTime.Now
+        };
+    }
+
+    public DeviceTelemetry GetTelemetry()
+    {
+        lock (_sync)
+        {
+            return new DeviceTelemetry
             {
-                return new DeviceTelemetry
-                {
-                    DeviceId = DeviceId,
-                    DeviceName = DeviceName,
-                    Status = Status,
-                    Summary = summary,
-                    Timestamp = DateTime.Now
-                };
-            }
+                DeviceId = DeviceId,
+                DeviceName = DeviceName,
+                Status = Status,
+                Summary = _summary,
+                Metrics = _hasValidData
+                    ? new TelemetryMetric[]
+                    {
+                        new(
+                            "Occupancy",
+                            _occupancy.ToString(),
+                            "people",
+                            Math.Clamp(_occupancy / 30m * 100m, 0m, 100m),
+                            Status == DeviceStatus.Offline
+                                ? DeviceStatus.Offline
+                                : _occupancy > 20 ? DeviceStatus.Warning : DeviceStatus.Normal),
+                        new(
+                            "Threat level",
+                            _threat,
+                            string.Empty,
+                            null,
+                            Status == DeviceStatus.Offline
+                                ? DeviceStatus.Offline
+                                : _threat switch
+                                {
+                                    "High" => DeviceStatus.Critical,
+                                    "Medium" => DeviceStatus.Warning,
+                                    _ => DeviceStatus.Normal
+                                }),
+                        new(
+                            "Smoke level",
+                            _smokeLevelPpm.ToString(),
+                            "ppm",
+                            Math.Clamp(_smokeLevelPpm / 200m * 100m, 0m, 100m),
+                            Status == DeviceStatus.Offline
+                                ? DeviceStatus.Offline
+                                : _smokeLevelPpm >= SmokeThresholds.CriticalPpm
+                                    ? DeviceStatus.Critical
+                                    : _smokeLevelPpm > SmokeThresholds.WarningPpm
+                                        ? DeviceStatus.Warning
+                                        : DeviceStatus.Normal),
+                        new(
+                            "Emergency",
+                            _emergency ? "Active" : "Clear",
+                            string.Empty,
+                            null,
+                            Status == DeviceStatus.Offline
+                                ? DeviceStatus.Offline
+                                : _emergency ? DeviceStatus.Critical : DeviceStatus.Normal),
+                        new(
+                            "Connection",
+                            _connection,
+                            string.Empty,
+                            null,
+                            _connection == "Online" ? DeviceStatus.Normal : DeviceStatus.Offline)
+                    }
+                    .Concat(_roomControls.CreateMetrics(Status))
+                    .ToArray()
+                    : Array.Empty<TelemetryMetric>(),
+                Timestamp = DateTime.Now
+            };
         }
     }
+
+    private void PublishTelemetry(AlarmRaisedMessage? explicitAlarm = null)
+    {
+        DeviceTelemetry telemetry = GetTelemetry();
+        _messageBus.Publish(new TelemetryUpdatedMessage(telemetry));
+
+        bool publishAlarm = false;
+        lock (_sync)
+        {
+            if (telemetry.Status is DeviceStatus.Warning or DeviceStatus.Critical)
+            {
+                publishAlarm =
+                    telemetry.Status != _lastPublishedAlarmStatus &&
+                    explicitAlarm?.Severity != telemetry.Status.ToString();
+                _lastPublishedAlarmStatus = telemetry.Status;
+            }
+            else
+            {
+                _lastPublishedAlarmStatus = DeviceStatus.Normal;
+            }
+        }
+
+        if (explicitAlarm is not null)
+        {
+            _messageBus.Publish(explicitAlarm);
+        }
+
+        if (publishAlarm)
+        {
+            _messageBus.Publish(new AlarmRaisedMessage
+            {
+                AlarmId = $"{DeviceId}:status",
+                DeviceId = DeviceId,
+                DeviceName = DeviceName,
+                Severity = telemetry.Status.ToString(),
+                Description = telemetry.Summary,
+                Timestamp = telemetry.Timestamp
+            });
+        }
+    }
+
+    private bool _smokeAlarmActive;
 }

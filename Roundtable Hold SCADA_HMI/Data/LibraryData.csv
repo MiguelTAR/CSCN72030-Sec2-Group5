@@ -1,0 +1,7 @@
+RowType,RecordValue,CorruptedValue,CapacityValue,IntegrityValue,ResearchStatus,BackupStatus,SourceAvailable,SmokePpm
+INIT,1340,7,72,92,Active,Successful,true,20
+UPDATE,10,1,2,-1,Active,Successful,true,35
+UPDATE,20,15,9,-5,Delayed,Outdated,true,95
+UPDATE,5,0,14,-4,Suspended,Failed,true,175
+UPDATE,-30,-10,-8,3,Active,Successful,true,25
+UPDATE,-5,-6,-17,7,Completed,Successful,true,20
