@@ -148,7 +148,11 @@ namespace Roundtable_Hold_SCADA_HMI.Source.GrandHall
             {
                 if (Status == DeviceStatus.Offline)
                     return "Failure: Grand Hall is offline.";
-
+                if (Status == DeviceStatus.Critical &&
+    (command == "Open Door" || command == "Lights Off"))
+                {
+                    return "Failure: Command blocked during critical conditions.";
+                }
                 switch (command)
                 {
                     case "Open Door":
