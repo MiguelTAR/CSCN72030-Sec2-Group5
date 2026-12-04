@@ -101,7 +101,7 @@ namespace Roundtable_Hold_SCADA_HMI
 
         // Remembers the currently selected navigation button.
         private Button? _selectedNavigationButton;
-        private readonly Source.GrandHall.GrandHallModule _grandHall = new Source.GrandHall.GrandHallModule();
+       
 
         // =========================================================
         // MESSAGE BUS
@@ -168,9 +168,7 @@ namespace Roundtable_Hold_SCADA_HMI
             SQLiteEventRepository eventRepository)
         {
             InitializeComponent();
-            _grandHall.Initialize();
-            _grandHall.StartMonitoring();
-            FormClosed += (s, e) => _grandHall.StopMonitoring();
+           
 
             _messageBus = messageBus ??
                 throw new ArgumentNullException(nameof(messageBus));
