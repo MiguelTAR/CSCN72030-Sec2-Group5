@@ -11,7 +11,10 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge;
 // The adapter only does three things the original code did not do itself:
 //   1. drives ReadNextRow() on a 3-second timer,
 //   2. publishes each reading as a TelemetryUpdatedMessage,
-//   3. publishes any new entries in ForgeAlarms as AlarmRaisedMessage.
+//   3. publishes any new entries in ForgeAlarms as AlarmRaisedMessage
+//      (Critical, Warning, or Cleared when a reading returns to normal).
+// It also turns DeviceCommandMessages into the ForgeCommands, including the
+// limit commands (SetTemperatureLimits / SetFuelLimits / SetHealthLimits).
 internal sealed class ForgeBusAdapter : IDeviceModule
 {
     private readonly IMessageBus _messageBus;
@@ -48,6 +51,17 @@ internal sealed class ForgeBusAdapter : IDeviceModule
             "SetTarget" when int.TryParse(command.Parameter, out int target)
                 => RunCommand(forge => forge.AdjustTemperature(target)),
             "SetTarget" => "Invalid temperature: enter a whole number.",
+
+            // Limit commands carry "warning,critical", for example "800,850".
+            "SetTemperatureLimits" when TryParseLimits(command.Parameter, out int warning, out int critical)
+                => RunCommand(forge => forge.ChangeTemperatureLimits(warning, critical)),
+            "SetFuelLimits" when TryParseLimits(command.Parameter, out int warning, out int critical)
+                => RunCommand(forge => forge.ChangeFuelLimits(warning, critical)),
+            "SetHealthLimits" when TryParseLimits(command.Parameter, out int warning, out int critical)
+                => RunCommand(forge => forge.ChangeHealthLimits(warning, critical)),
+            "SetTemperatureLimits" or "SetFuelLimits" or "SetHealthLimits"
+                => "Invalid limits: enter two whole numbers as warning,critical.",
+
             _ => $"Unknown command: {command.CommandName}"
         };
 
@@ -68,6 +82,21 @@ internal sealed class ForgeBusAdapter : IDeviceModule
             ResultMessage = result,
             Timestamp = DateTime.Now
         });
+    }
+
+    // Reads "warning,critical" (for example "800,850") into two whole numbers.
+    // Returns false for anything else, such as "abc", "800" or "800,850,900".
+    internal static bool TryParseLimits(string? parameter, out int warning, out int critical)
+    {
+        warning = 0;
+        critical = 0;
+
+        string[] parts = (parameter ?? string.Empty).Split(',');
+        return parts.Length == 2 &&
+            int.TryParse(parts[0].Trim(), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out warning) &&
+            int.TryParse(parts[1].Trim(), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out critical);
     }
 
     public string DeviceId => _forge.DeviceId;
@@ -128,7 +157,13 @@ internal sealed class ForgeBusAdapter : IDeviceModule
                 _forge.Production_status.Replace('_', ' '),
                 string.Empty,
                 null,
-                _forge.Status)
+                _forge.Status),
+            new(
+                "Active alarms",
+                ActiveAlarmsText(),
+                string.Empty,
+                null,
+                ActiveAlarmsStatus())
         };
 
         if (_forge.Target_temperature is int target)
@@ -143,6 +178,27 @@ internal sealed class ForgeBusAdapter : IDeviceModule
 
         telemetry.Metrics = metrics;
         return telemetry;
+    }
+
+    // Call only while holding _sync.
+    private string ActiveAlarmsText()
+    {
+        Dictionary<string, string> active = _forge.Alarms.Active_alarms;
+        return active.Count == 0
+            ? "None"
+            : $"{active.Count} ({string.Join(", ", active.Keys)})";
+    }
+
+    // Call only while holding _sync.
+    private DeviceStatus ActiveAlarmsStatus()
+    {
+        Dictionary<string, string> active = _forge.Alarms.Active_alarms;
+        if (active.Values.Any(message => message.StartsWith("CRITICAL", StringComparison.Ordinal)))
+        {
+            return DeviceStatus.Critical;
+        }
+
+        return active.Count > 0 ? DeviceStatus.Warning : DeviceStatus.Normal;
     }
 
     private static DeviceStatus ToStatus(string status) =>
@@ -236,10 +292,28 @@ internal sealed class ForgeBusAdapter : IDeviceModule
             {
                 DeviceId = telemetry.DeviceId,
                 DeviceName = telemetry.DeviceName,
-                Severity = DeviceStatus.Critical.ToString(),
+                Severity = SeverityOf(alarm),
                 Description = alarm,
                 Timestamp = DateTime.Now
             });
         }
+    }
+
+    // ForgeAlarms entries look like "<time>: CRITICAL: ...", "<time>: WARNING: ..."
+    // or "<time>: CLEARED: ...". The tag becomes the alarm's severity on the bus,
+    // so the dashboard and SQLite show warnings and clears, not only criticals.
+    internal static string SeverityOf(string alarm)
+    {
+        if (alarm.Contains(": CLEARED:", StringComparison.Ordinal))
+        {
+            return "Cleared";
+        }
+
+        if (alarm.Contains(": WARNING:", StringComparison.Ordinal))
+        {
+            return DeviceStatus.Warning.ToString();
+        }
+
+        return DeviceStatus.Critical.ToString();
     }
 }

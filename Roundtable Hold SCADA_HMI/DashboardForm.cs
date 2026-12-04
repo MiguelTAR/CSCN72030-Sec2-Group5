@@ -1177,6 +1177,62 @@ namespace Roundtable_Hold_SCADA_HMI
                     "SetTarget",
                     ((int)target.Value).ToString(CultureInfo.InvariantCulture))));
 
+            // Second row: change the warning/critical limits on the Forge's limit card.
+            // Each command sends "warning,critical" as its parameter.
+            FlowLayoutPanel limits = new()
+            {
+                Dock = DockStyle.Top,
+                Height = 36,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                BackColor = Color.Transparent
+            };
+
+            void AddLimitControls(string name, string commandName, int warning, int critical)
+            {
+                Label caption = new()
+                {
+                    Text = $"{name} warn / crit",
+                    AutoSize = true,
+                    ForeColor = _secondaryTextColor,
+                    Margin = new Padding(0, 8, 4, 0)
+                };
+                NumericUpDown warningBox = new()
+                {
+                    Minimum = -100,
+                    Maximum = 2000,
+                    Value = warning,
+                    Width = 64,
+                    Margin = new Padding(0, 4, 4, 0)
+                };
+                NumericUpDown criticalBox = new()
+                {
+                    Minimum = -100,
+                    Maximum = 2000,
+                    Value = critical,
+                    Width = 64,
+                    Margin = new Padding(0, 4, 6, 0)
+                };
+                Button set = MakeButton(
+                    "Set",
+                    () => SendForgeCommand(
+                        commandName,
+                        string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"{(int)warningBox.Value},{(int)criticalBox.Value}")));
+                set.Margin = new Padding(0, 0, 18, 0);
+
+                limits.Controls.Add(caption);
+                limits.Controls.Add(warningBox);
+                limits.Controls.Add(criticalBox);
+                limits.Controls.Add(set);
+            }
+
+            // Defaults match ForgeConfiguration.
+            AddLimitControls("Temp °C", "SetTemperatureLimits", 800, 850);
+            AddLimitControls("Fuel %", "SetFuelLimits", 50, 30);
+            AddLimitControls("Health %", "SetHealthLimits", 70, 50);
+
             _forgeCommandResultLabel = new Label
             {
                 Dock = DockStyle.Bottom,
@@ -1186,6 +1242,9 @@ namespace Roundtable_Hold_SCADA_HMI
                 Font = new Font("Segoe UI", 9F, FontStyle.Bold)
             };
 
+            // Docking puts the control added last at the top, so add the
+            // limits row first to keep the main buttons on the top row.
+            panel.Controls.Add(limits);
             panel.Controls.Add(buttons);
             panel.Controls.Add(_forgeCommandResultLabel);
             return panel;
@@ -1317,7 +1376,7 @@ namespace Roundtable_Hold_SCADA_HMI
             if (deviceId == ForgeDeviceId)
             {
                 // forge-original-test: command panel row under the header.
-                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 78F));
+                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 116F));
             }
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 

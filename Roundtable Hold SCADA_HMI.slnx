@@ -1,3 +1,4 @@
-<Solution>
+﻿<Solution>
   <Project Path="Roundtable Hold SCADA_HMI/Roundtable Hold SCADA_HMI.csproj" />
+  <Project Path="Roundtable Hold SCADA_HMI.Tests/RoundtableHold.Tests.csproj" />
 </Solution>

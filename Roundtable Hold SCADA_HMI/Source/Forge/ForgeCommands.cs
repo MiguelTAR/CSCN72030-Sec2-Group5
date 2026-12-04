@@ -103,7 +103,8 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             Manual_mode = true;
 
             // Record a critical alarm so there's a log that the big red button was pressed.
-            Alarms.RaiseAlarm("CRITICAL: Emergency shutdown activated");
+            // It stays active until ResetEmergency clears it.
+            Alarms.RaiseAlarm("Emergency", "CRITICAL: Emergency shutdown activated");
 
             // Keep reading sensors so we can see when it's safe to reset.
             // Removed: Is_monitoring = false;
@@ -131,6 +132,9 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
             // Safe again: unlock the forge, but leave it stopped.
             Production_status = "stopped";
+
+            // The emergency is over, so clear its alarm.
+            Alarms.ClearAlarm("Emergency", "CLEARED: Emergency stop reset");
 
             // Removed: Is_monitoring = true;
             // Why: EmergencyShutdown no longer switches sensors off, so there's nothing to switch back on.

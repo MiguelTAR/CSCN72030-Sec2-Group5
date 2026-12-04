@@ -143,6 +143,10 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
                 if (Production_status == "emergency_stopped")
                 {
                     Manual_mode = true;
+
+                    // Record it the same way as the big red button, so it shows as an alarm
+                    // and is cleared by ResetEmergency.
+                    Alarms.RaiseAlarm("Emergency", "CRITICAL: Emergency stop reported by the forge");
                 }
 
             }
@@ -168,13 +172,6 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             if (Temperature >= Config.Temp_critical)
             {
                 Temperature_status = "Critical";
-
-                // Only raise an alarm if temperature has JUST become Critical.
-                // If it was already Critical last time, the alarm was already recorded.
-                if (Old_temperature_status != "Critical")
-                {
-                    Alarms.RaiseAlarm($"CRITICAL: Temperature at {Temperature}C");
-                }
             }
 
             else if (Temperature > Config.Temp_warning)
@@ -189,12 +186,6 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             if (Fuel_level < Config.Fuel_critical)
             {
                 Fuel_level_status = "Critical";
-
-                // Only raise an alarm if fuel has JUST become Critical.
-                if (Old_fuel_level_status != "Critical")
-                {
-                    Alarms.RaiseAlarm($"CRITICAL: Fuel at {Fuel_level}%");
-                }
             }
 
             else if (Fuel_level <= Config.Fuel_warning)
@@ -208,12 +199,6 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             if (Equipment_health <= Config.Health_critical)
             {
                 Equipment_health_status = "Critical";
-
-                // Only raise an alarm if equipment health has JUST become Critical.
-                if (Old_equipment_health_status != "Critical")
-                {
-                    Alarms.RaiseAlarm($"CRITICAL: Equipment health at {Equipment_health}%");
-                }
             }
 
             else if (Equipment_health <= Config.Health_warning)
@@ -222,6 +207,13 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             }
 
             else { Equipment_health_status = "Normal"; }
+
+
+            // Raise or clear alarms, but only for readings whose label has CHANGED.
+            // If a reading stays Critical (or Warning) row after row, the alarm was already recorded.
+            UpdateAlarm("Temperature", Old_temperature_status, Temperature_status, $"{Temperature}C");
+            UpdateAlarm("Fuel", Old_fuel_level_status, Fuel_level_status, $"{Fuel_level}%");
+            UpdateAlarm("Equipment health", Old_equipment_health_status, Equipment_health_status, $"{Equipment_health}%");
 
 
 
@@ -243,6 +235,34 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             }
 
 
+        }
+
+        // Raises or clears the alarm for one reading when its label changes.
+        // "reading" is the name (Temperature, Fuel, Equipment health),
+        // "value_text" is the reading with its unit, such as "803C" or "45%".
+        void UpdateAlarm(string reading, string old_status, string new_status, string value_text)
+        {
+            // Nothing changed, so there's nothing new to record.
+            if (old_status == new_status)
+            {
+                return;
+            }
+
+            if (new_status == "Critical")
+            {
+                Alarms.RaiseAlarm(reading, $"CRITICAL: {reading} at {value_text}");
+            }
+            // Also covers a reading that improves from Critical down to Warning:
+            // the active alarm is replaced by a Warning one.
+            else if (new_status == "Warning")
+            {
+                Alarms.RaiseAlarm(reading, $"WARNING: {reading} at {value_text}");
+            }
+            // Back to Normal: clear the alarm.
+            else
+            {
+                Alarms.ClearAlarm(reading, $"CLEARED: {reading} back to normal at {value_text}");
+            }
         }
 
     }

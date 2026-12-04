@@ -1,0 +1,292 @@
+﻿using Microsoft.Data.Sqlite;
+using Roundtable_Hold_SCADA_HMI.Source.Communication;
+using Roundtable_Hold_SCADA_HMI.Source.Forge;
+using Roundtable_Hold_SCADA_HMI.Source.Messages;
+using Roundtable_Hold_SCADA_HMI.Source.Persistence;
+
+namespace RoundtableHold.Tests;
+
+// Tests for the Forge as the dashboard sees it: commands in through the
+// message bus, results and alarms out through the bus, and events in SQLite.
+public sealed class ForgeBusAdapterTests
+{
+    private const string ForgeId = "FORGE-001";
+
+    // Sends one command through the bus and returns the Forge's reply.
+    private static CommandResultMessage Send(
+        RoundTableMessageBus bus,
+        string commandName,
+        string? parameter = null)
+    {
+        CommandResultMessage? reply = null;
+        using IDisposable subscription =
+            bus.Subscribe<CommandResultMessage>(result => reply = result);
+
+        bus.Publish(new DeviceCommandMessage
+        {
+            TargetDeviceId = ForgeId,
+            CommandName = commandName,
+            Parameter = parameter
+        });
+
+        Assert.NotNull(reply);
+        Assert.Equal(ForgeId, reply.DeviceId);
+        Assert.Equal(commandName, reply.CommandName);
+        return reply;
+    }
+
+    // Puts readings into the forge through the adapter, so alarms get published.
+    private static void SetReadings(ForgeBusAdapter adapter, int temperature, int fuel, int health)
+    {
+        adapter.RunCommand(forge =>
+        {
+            forge.Temperature = temperature;
+            forge.Fuel_level = fuel;
+            forge.Equipment_health = health;
+            forge.CheckStatus();
+            return string.Empty;
+        });
+    }
+
+    // ---------- Valid commands ----------
+
+    [Fact]
+    public void ValidTargetTemperatureSucceeds()
+    {
+        RoundTableMessageBus bus = new();
+        _ = new ForgeBusAdapter(bus);
+
+        CommandResultMessage reply = Send(bus, "SetTarget", "600");
+
+        Assert.True(reply.Success);
+        Assert.Equal("Temperature set to 600C.", reply.ResultMessage);
+    }
+
+    [Fact]
+    public void ValidLimitCommandsSucceed()
+    {
+        RoundTableMessageBus bus = new();
+        _ = new ForgeBusAdapter(bus);
+
+        CommandResultMessage temperature = Send(bus, "SetTemperatureLimits", "820,880");
+        CommandResultMessage fuel = Send(bus, "SetFuelLimits", "40, 20");
+        CommandResultMessage health = Send(bus, "SetHealthLimits", "60,40");
+
+        Assert.True(temperature.Success);
+        Assert.Equal("Temperature limits set: Warning above 820C, Critical at 880C.", temperature.ResultMessage);
+        Assert.True(fuel.Success);
+        Assert.Equal("Fuel limits set: Warning at 40%, Critical below 20%.", fuel.ResultMessage);
+        Assert.True(health.Success);
+        Assert.Equal("Health limits set: Warning at 60%, Critical at 40%.", health.ResultMessage);
+    }
+
+    // ---------- Invalid commands ----------
+
+    [Fact]
+    public void NonNumberTargetIsRejected()
+    {
+        RoundTableMessageBus bus = new();
+        _ = new ForgeBusAdapter(bus);
+
+        CommandResultMessage reply = Send(bus, "SetTarget", "abc");
+
+        Assert.False(reply.Success);
+        Assert.Equal("Invalid temperature: enter a whole number.", reply.ResultMessage);
+    }
+
+    [Fact]
+    public void OutOfRangeTargetIsRejected()
+    {
+        RoundTableMessageBus bus = new();
+        _ = new ForgeBusAdapter(bus);
+
+        CommandResultMessage tooHot = Send(bus, "SetTarget", "2000");
+        CommandResultMessage belowZero = Send(bus, "SetTarget", "-5");
+
+        Assert.False(tooHot.Success);
+        Assert.Equal("Invalid temperature: must be below 850.", tooHot.ResultMessage);
+        Assert.False(belowZero.Success);
+        Assert.Equal("Invalid temperature: cannot be below 0.", belowZero.ResultMessage);
+    }
+
+    [Fact]
+    public void UnknownCommandIsRejected()
+    {
+        RoundTableMessageBus bus = new();
+        _ = new ForgeBusAdapter(bus);
+
+        CommandResultMessage reply = Send(bus, "Fly");
+
+        Assert.False(reply.Success);
+        Assert.Equal("Unknown command: Fly", reply.ResultMessage);
+    }
+
+    [Fact]
+    public void BadLimitParametersAreRejected()
+    {
+        RoundTableMessageBus bus = new();
+        _ = new ForgeBusAdapter(bus);
+
+        CommandResultMessage notNumbers = Send(bus, "SetTemperatureLimits", "abc");
+        CommandResultMessage oneNumber = Send(bus, "SetFuelLimits", "40");
+        CommandResultMessage missing = Send(bus, "SetHealthLimits");
+        CommandResultMessage wrongOrder = Send(bus, "SetTemperatureLimits", "900,850");
+        CommandResultMessage outOfRange = Send(bus, "SetFuelLimits", "150,20");
+
+        Assert.All(
+            new[] { notNumbers, oneNumber, missing },
+            reply =>
+            {
+                Assert.False(reply.Success);
+                Assert.Equal("Invalid limits: enter two whole numbers as warning,critical.", reply.ResultMessage);
+            });
+        Assert.False(wrongOrder.Success);
+        Assert.Equal("Invalid limits: warning must be lower than critical.", wrongOrder.ResultMessage);
+        Assert.False(outOfRange.Success);
+        Assert.Equal("Invalid limits: fuel limits must be between 0 and 100%.", outOfRange.ResultMessage);
+    }
+
+    [Fact]
+    public void CommandsForOtherDevicesAreIgnored()
+    {
+        RoundTableMessageBus bus = new();
+        _ = new ForgeBusAdapter(bus);
+        CommandResultMessage? reply = null;
+        using IDisposable subscription =
+            bus.Subscribe<CommandResultMessage>(result => reply = result);
+
+        bus.Publish(new DeviceCommandMessage { TargetDeviceId = "CHAMBER-001", CommandName = "Start" });
+
+        Assert.Null(reply);
+    }
+
+    // ---------- Alarms on the bus ----------
+
+    [Fact]
+    public void WarningCriticalAndClearAreAllPublishedWithTheirSeverity()
+    {
+        RoundTableMessageBus bus = new();
+        ForgeBusAdapter adapter = new(bus);
+        List<AlarmRaisedMessage> alarms = new();
+        using IDisposable subscription = bus.Subscribe<AlarmRaisedMessage>(alarms.Add);
+
+        SetReadings(adapter, 803, 99, 100);
+        SetReadings(adapter, 860, 99, 100);
+        SetReadings(adapter, 700, 99, 100);
+
+        Assert.Collection(
+            alarms,
+            alarm =>
+            {
+                Assert.Equal("Warning", alarm.Severity);
+                Assert.Contains("WARNING: Temperature at 803C", alarm.Description);
+            },
+            alarm =>
+            {
+                Assert.Equal("Critical", alarm.Severity);
+                Assert.Contains("CRITICAL: Temperature at 860C", alarm.Description);
+            },
+            alarm =>
+            {
+                Assert.Equal("Cleared", alarm.Severity);
+                Assert.Contains("CLEARED: Temperature back to normal at 700C", alarm.Description);
+            });
+        Assert.All(alarms, alarm => Assert.Equal(ForgeId, alarm.DeviceId));
+    }
+
+    [Fact]
+    public void LimitCommandThatChangesStatusPublishesAnAlarm()
+    {
+        RoundTableMessageBus bus = new();
+        ForgeBusAdapter adapter = new(bus);
+        SetReadings(adapter, 780, 99, 100);
+        List<AlarmRaisedMessage> alarms = new();
+        using IDisposable subscription = bus.Subscribe<AlarmRaisedMessage>(alarms.Add);
+
+        Send(bus, "SetTemperatureLimits", "750,900");
+
+        AlarmRaisedMessage alarm = Assert.Single(alarms);
+        Assert.Equal("Warning", alarm.Severity);
+        Assert.Contains("WARNING: Temperature at 780C", alarm.Description);
+    }
+
+    [Fact]
+    public void ActiveAlarmsShowInTelemetryAndClear()
+    {
+        RoundTableMessageBus bus = new();
+        ForgeBusAdapter adapter = new(bus);
+
+        SetReadings(adapter, 860, 99, 100);
+        Assert.Contains(
+            adapter.GetTelemetry().Metrics,
+            metric => metric.Name == "Active alarms" && metric.Value == "1 (Temperature)");
+
+        SetReadings(adapter, 700, 99, 100);
+        Assert.Contains(
+            adapter.GetTelemetry().Metrics,
+            metric => metric.Name == "Active alarms" && metric.Value == "None");
+    }
+
+    // ---------- SQLite ----------
+
+    [Fact]
+    public async Task ForgeAlarmsClearsAndCommandsAreSavedInSqlite()
+    {
+        string directoryPath = Path.Combine(
+            Path.GetTempPath(),
+            "RoundtableHold.Tests",
+            Guid.NewGuid().ToString("N"));
+
+        try
+        {
+            await using SQLiteEventRepository repository =
+                new(Path.Combine(directoryPath, "events.db"));
+            RoundTableMessageBus bus = new();
+
+            // Same wiring as DashboardForm: every alarm, command and result is queued for SQLite.
+            using IDisposable alarmAudit = bus.Subscribe<AlarmRaisedMessage>(alarm => repository.QueueAlarm(alarm));
+            using IDisposable commandAudit = bus.Subscribe<DeviceCommandMessage>(command => repository.QueueCommand(command));
+            using IDisposable resultAudit = bus.Subscribe<CommandResultMessage>(result => repository.QueueCommandResult(result));
+
+            ForgeBusAdapter adapter = new(bus);
+            SetReadings(adapter, 803, 99, 100);
+            SetReadings(adapter, 860, 99, 100);
+            SetReadings(adapter, 700, 99, 100);
+            Send(bus, "SetFuelLimits", "40,20");
+            Send(bus, "SetTarget", "abc");
+
+            await WaitForQueuedEventsAsync(repository);
+
+            IReadOnlyList<EventHistoryRecord> alarms = await repository.GetEventsAsync(
+                new(null, null, "Alarm", ForgeId, string.Empty, 50));
+            Assert.Contains(alarms, record => record.Status == "Warning" && record.Message.Contains("WARNING: Temperature at 803C"));
+            Assert.Contains(alarms, record => record.Status == "Critical" && record.Message.Contains("CRITICAL: Temperature at 860C"));
+            Assert.Contains(alarms, record => record.Status == "Cleared" && record.Message.Contains("CLEARED: Temperature back to normal"));
+
+            IReadOnlyList<EventHistoryRecord> commands = await repository.GetEventsAsync(
+                new(null, null, "Command", ForgeId, string.Empty, 50));
+            Assert.Contains(commands, record => record.Status == "Issued" && record.Message == "SetFuelLimits: Issued: Parameter: 40,20");
+            Assert.Contains(commands, record => record.Status == "Succeeded" && record.Message.StartsWith("SetFuelLimits: Succeeded: Fuel limits set"));
+            Assert.Contains(commands, record => record.Status == "Failed" && record.Message == "SetTarget: Failed: Invalid temperature: enter a whole number.");
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (Directory.Exists(directoryPath))
+            {
+                Directory.Delete(directoryPath, recursive: true);
+            }
+        }
+    }
+
+    private static async Task WaitForQueuedEventsAsync(SQLiteEventRepository repository)
+    {
+        DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+        while (repository.PendingEventCount > 0 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.Equal(0, repository.PendingEventCount);
+    }
+}
