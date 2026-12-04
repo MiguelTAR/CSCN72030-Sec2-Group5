@@ -1,4 +1,4 @@
-﻿using Roundtable_Hold_SCADA_HMI.Source.Forge;
+using Roundtable_Hold_SCADA_HMI.Source.Forge;
 using Roundtable_Hold_SCADA_HMI.Source.Models;
 
 namespace RoundtableHold.Tests;
@@ -52,15 +52,15 @@ public sealed class ForgeCsvTests : IDisposable
         forge.ReadNextRow();
         forge.ReadNextRow();
 
-        // The good row's readings are kept; the bad row didn't change anything.
+        // The bad row's values are not used, and the forge shows Offline until a good row.
         Assert.Equal(700, forge.Temperature);
         Assert.Equal(99, forge.Fuel_level);
         Assert.Equal(100, forge.Equipment_health);
         Assert.Equal("active", forge.Production_status);
-        Assert.Equal(DeviceStatus.Normal, forge.Status);
+        Assert.Equal(DeviceStatus.Offline, forge.Status);
 
-        Assert.Equal($"Bad CSV row 2 skipped: {expectedProblem}", forge.Data_error);
-        Assert.Contains(forge.Alarms.Alarm_list, alarm => alarm.Contains($"WARNING: Bad CSV row 2 skipped: {expectedProblem}"));
+        Assert.Equal($"Invalid Forge CSV row 2: {expectedProblem}", forge.Data_error);
+        Assert.Contains(forge.Alarms.Alarm_list, alarm => alarm.Contains($"WARNING: Invalid Forge CSV row 2: {expectedProblem}"));
         Assert.Contains(forge.Data_error, forge.GetTelemetry().Summary);
     }
 
@@ -74,7 +74,7 @@ public sealed class ForgeCsvTests : IDisposable
             forge.ReadNextRow();
         }
 
-        Assert.Single(forge.Alarms.Alarm_list, alarm => alarm.Contains("Bad CSV row 2"));
+        Assert.Single(forge.Alarms.Alarm_list, alarm => alarm.Contains("Invalid Forge CSV row 2"));
     }
 
     [Fact]
@@ -84,10 +84,12 @@ public sealed class ForgeCsvTests : IDisposable
 
         forge.ReadNextRow();
         Assert.NotEqual("", forge.Data_error);
+        Assert.Equal(DeviceStatus.Offline, forge.Status);
 
         forge.ReadNextRow();
         Assert.Equal("", forge.Data_error);
         Assert.Equal(720, forge.Temperature);
+        Assert.Equal(DeviceStatus.Normal, forge.Status);
     }
 
     [Fact]

@@ -211,7 +211,11 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
             if (Problem != "")
             {
-                Data_error = $"Bad CSV row {Row_number} skipped: {Problem}";
+                Data_error = $"Invalid Forge CSV row {Row_number}: {Problem}";
+
+                // The forge can't trust its data right now, so show it as Offline
+                // until the next good row (same as master's Forge).
+                Status = DeviceStatus.Offline;
 
                 // Tell the dashboard (it becomes a Warning alarm and is saved in Event History),
                 // but only the first time this row is bad, not every loop.
