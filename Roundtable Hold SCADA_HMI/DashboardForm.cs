@@ -96,6 +96,8 @@ namespace Roundtable_Hold_SCADA_HMI
         // Description shown below the page heading.
         private Label _pageDescriptionLabel = null!;
 
+        private OverviewTitlePanel _overviewTitlePanel = null!;
+
         // Displays the overall system state.
         private Label _overallStatusLabel = null!;
 
@@ -532,13 +534,14 @@ namespace Roundtable_Hold_SCADA_HMI
             {
                 AutoSize = true,
                 Text = "Roundtable Hold Overview",
-                ForeColor = _primaryTextColor,
+                ForeColor = Color.White,
+                BackColor = Color.Transparent,
                 Font = new Font(
                     "Segoe UI",
                     22F,
                     FontStyle.Bold
                 ),
-                Location = new Point(28, 22)
+                Location = new Point(10, 10)
             };
             // Description shown below the page heading.
             _pageDescriptionLabel = new Label
@@ -546,10 +549,17 @@ namespace Roundtable_Hold_SCADA_HMI
                 AutoSize = true,
                 Text =
                     "Monitor the current condition of every room.",
-                ForeColor = _secondaryTextColor,
+                ForeColor = Color.FromArgb(200, 220, 232),
+                BackColor = Color.Transparent,
                 Font = new Font("Segoe UI", 11F),
-                Location = new Point(32, 68)
+                Location = new Point(14, 56)
             };
+            _overviewTitlePanel = new OverviewTitlePanel(_goldColor)
+            {
+                Location = new Point(18, 12)
+            };
+            _overviewTitlePanel.Controls.Add(_pageTitleLabel);
+            _overviewTitlePanel.Controls.Add(_pageDescriptionLabel);
             // Area where each page's content appears.
             _pageBodyPanel = new Panel
             {
@@ -580,8 +590,7 @@ namespace Roundtable_Hold_SCADA_HMI
 
             ResizePageBody();
 
-            _contentPanel.Controls.Add(_pageTitleLabel);
-            _contentPanel.Controls.Add(_pageDescriptionLabel);
+            _contentPanel.Controls.Add(_overviewTitlePanel);
             _contentPanel.Controls.Add(_pageBodyPanel);
         }
 
@@ -2947,6 +2956,23 @@ namespace Roundtable_Hold_SCADA_HMI
         {
             _pageTitleLabel.Text = title;
             _pageDescriptionLabel.Text = description;
+            bool isOverview = title == "Roundtable Hold Overview";
+            _pageTitleLabel.ForeColor = isOverview
+                ? Color.White
+                : _primaryTextColor;
+            _pageDescriptionLabel.ForeColor = isOverview
+                ? Color.FromArgb(200, 220, 232)
+                : _secondaryTextColor;
+            _overviewTitlePanel.SetGlassEnabled(isOverview);
+            const int horizontalPadding = 12;
+            const int verticalPadding = 12;
+            int right = Math.Max(
+                _pageTitleLabel.Right,
+                _pageDescriptionLabel.Right);
+            int bottom = _pageDescriptionLabel.Bottom;
+            _overviewTitlePanel.Size = new Size(
+                right + horizontalPadding,
+                bottom + verticalPadding);
         }
 
         // ========================================================
@@ -3787,6 +3813,76 @@ namespace Roundtable_Hold_SCADA_HMI
                 }
 
                 _renderedArtwork = renderedArtwork;
+            }
+        }
+
+        private sealed class OverviewTitlePanel : Panel
+        {
+            private readonly Color _borderColor;
+            private bool _glassEnabled;
+
+            public OverviewTitlePanel(Color borderColor)
+            {
+                _borderColor = Color.FromArgb(
+                    190,
+                    borderColor.R,
+                    borderColor.G,
+                    borderColor.B);
+                BackColor = Color.Transparent;
+                SetStyle(
+                    ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.OptimizedDoubleBuffer |
+                    ControlStyles.ResizeRedraw |
+                    ControlStyles.UserPaint,
+                    true);
+            }
+
+            public void SetGlassEnabled(bool enabled)
+            {
+                if (_glassEnabled != enabled)
+                {
+                    _glassEnabled = enabled;
+                    Invalidate(true);
+                }
+            }
+
+            protected override void OnPaintBackground(PaintEventArgs e)
+            {
+                base.OnPaintBackground(e);
+                if (!_glassEnabled ||
+                    ClientSize.Width <= 1 ||
+                    ClientSize.Height <= 1)
+                {
+                    return;
+                }
+
+                e.Graphics.SmoothingMode =
+                    System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                RectangleF bounds = new(
+                    0.75F,
+                    0.75F,
+                    ClientSize.Width - 1.5F,
+                    ClientSize.Height - 1.5F);
+                using System.Drawing.Drawing2D.GraphicsPath path =
+                    CreateRoundedRectangle(bounds, 10F);
+                using SolidBrush fill = new(Color.FromArgb(140, 5, 25, 35));
+                using Pen border = new(_borderColor, 1.5F);
+                e.Graphics.FillPath(fill, path);
+                e.Graphics.DrawPath(border, path);
+            }
+
+            private static System.Drawing.Drawing2D.GraphicsPath CreateRoundedRectangle(
+                RectangleF bounds,
+                float radius)
+            {
+                float diameter = radius * 2F;
+                System.Drawing.Drawing2D.GraphicsPath path = new();
+                path.AddArc(bounds.Left, bounds.Top, diameter, diameter, 180F, 90F);
+                path.AddArc(bounds.Right - diameter, bounds.Top, diameter, diameter, 270F, 90F);
+                path.AddArc(bounds.Right - diameter, bounds.Bottom - diameter, diameter, diameter, 0F, 90F);
+                path.AddArc(bounds.Left, bounds.Bottom - diameter, diameter, diameter, 90F, 90F);
+                path.CloseFigure();
+                return path;
             }
         }
 
