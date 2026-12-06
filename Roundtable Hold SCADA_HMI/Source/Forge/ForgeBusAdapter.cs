@@ -76,7 +76,7 @@ internal sealed class ForgeBusAdapter : IDeviceModule, IDeviceCommandTarget
             "SetHealthLimits" when TryParseLimits(command.Parameter, out int warning, out int critical)
                 => RunCommand(forge => forge.ChangeHealthLimits(warning, critical)),
             "SetTemperatureLimits" or "SetFuelLimits" or "SetHealthLimits"
-                => "Invalid limits: enter two whole numbers as warning,critical.",
+                => "Invalid limits: type two numbers like 800,850 (warning, then critical).",
 
             _ => $"Unknown command: {command.CommandName}"
         };

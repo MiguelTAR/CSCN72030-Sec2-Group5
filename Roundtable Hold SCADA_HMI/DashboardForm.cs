@@ -16,6 +16,7 @@ namespace Roundtable_Hold_SCADA_HMI
     public partial class DashboardForm : Form
     {
         private const string ForgeDeviceId = "FORGE-001";
+        private readonly ToolTip _forgeLimitsToolTip = new();
         private const string ChamberDeviceId = "CHAMBER-001";
         private const string LibraryDeviceId = "LIBRARY-001";
         private const string GrandHallDeviceId = "HALL-001";
@@ -1576,20 +1577,34 @@ namespace Roundtable_Hold_SCADA_HMI
                 AddRoomCommandButton(actions, deviceId, "Pause Production", "Pause Production", 140);
                 AddRoomCommandButton(actions, deviceId, "Reset Emergency", "Reset Emergency", 135);
 
+                Label limitsLabel = new()
+                {
+                    AutoSize = true,
+                    Text = "Limits (warning,critical):",
+                    Font = new Font("Segoe UI", 8F, FontStyle.Bold),
+                    ForeColor = _secondaryTextColor,
+                    Margin = new Padding(6, 9, 0, 3)
+                };
+                actions.Controls.Add(limitsLabel);
+
                 TextBox limitsInput = new()
                 {
                     Width = 80,
                     Height = 29,
                     MaxLength = 9,
                     AccessibleName = "Forge limits input",
-                    AccessibleDescription = "Enter warning,critical, for example 800,850.",
-                    PlaceholderText = "warn,crit",
+                    AccessibleDescription =
+                        "Type the warning number, a comma, then the critical number. Then click Temp, Fuel or Health.",
+                    PlaceholderText = "e.g. 800,850",
                     BackColor = Color.FromArgb(10, 25, 33),
                     ForeColor = _primaryTextColor,
                     BorderStyle = BorderStyle.FixedSingle,
                     Margin = new Padding(3, 5, 3, 3)
                 };
                 actions.Controls.Add(limitsInput);
+                _forgeLimitsToolTip.SetToolTip(
+                    limitsInput,
+                    "Type the warning number, a comma, then the critical number (for example 800,850). Then click Temp, Fuel or Health.");
                 AddRoomCommandButton(actions, deviceId, "Temp Limits", "SetTemperatureLimits", 105,
                     () => limitsInput.Text);
                 AddRoomCommandButton(actions, deviceId, "Fuel Limits", "SetFuelLimits", 100,

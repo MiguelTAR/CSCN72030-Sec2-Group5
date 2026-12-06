@@ -180,7 +180,7 @@ public sealed class ForgeBusAdapterTests
             reply =>
             {
                 Assert.False(reply.Success);
-                Assert.Equal("Invalid limits: enter two whole numbers as warning,critical.", reply.ResultMessage);
+                Assert.Equal("Invalid limits: type two numbers like 800,850 (warning, then critical).", reply.ResultMessage);
             });
         Assert.False(wrongOrder.Success);
         Assert.Equal("Invalid limits: warning must be lower than critical.", wrongOrder.ResultMessage);
