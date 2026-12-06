@@ -5,9 +5,9 @@ using Roundtable_Hold_SCADA_HMI.Source.Models;
 
 namespace Roundtable_Hold_SCADA_HMI.Source.Forge;
 
-// TEST ADAPTER (forge-original-test branch only).
-// Runs the original forge-system ForgeSystem code unchanged and connects it
-// to master's message bus, so it can be tested inside the current dashboard.
+// ADAPTER (forge-original-test branch).
+// Runs this branch's own ForgeSystem code (not master's Forge) and connects it
+// to master's message bus, command router and dashboard.
 // The adapter only does three things the original code did not do itself:
 //   1. drives ReadNextRow() on a 3-second timer,
 //   2. publishes each reading as a TelemetryUpdatedMessage,
@@ -17,7 +17,7 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge;
 // limit commands (SetTemperatureLimits / SetFuelLimits / SetHealthLimits)
 // and AddIron, and passes Chamber iron deliveries to ReceiveIron.
 // When a reading returns to normal it publishes an AlarmClearedMessage.
-internal sealed class ForgeBusAdapter : IDeviceModule
+internal sealed class ForgeBusAdapter : IDeviceModule, IDeviceCommandTarget
 {
     private readonly IMessageBus _messageBus;
     private readonly ForgeSystem _forge = new();
@@ -31,35 +31,42 @@ internal sealed class ForgeBusAdapter : IDeviceModule
         _messageBus = messageBus ??
             throw new ArgumentNullException(nameof(messageBus));
 
-        // Commands arrive from the HMI through the bus (SRS FR-09).
-        _messageBus.Subscribe<DeviceCommandMessage>(HandleCommand);
+        // Commands arrive from the HMI through master's DeviceCommandRouter,
+        // which calls HandleCommand and publishes the reply (SRS FR-09).
 
         // Iron deliveries from the Chamber refill the Forge's stock.
         _messageBus.Subscribe<InventoryDeliveryCompletedMessage>(HandleIronDelivery);
     }
 
     // Translates a DeviceCommandMessage into one of the original
-    // ForgeCommands and replies with a CommandResultMessage.
-    private void HandleCommand(DeviceCommandMessage command)
+    // ForgeCommands and returns the reply for the router to publish.
+    // Accepts master's dashboard button names ("Start Production", ...)
+    // as well as this Forge's own commands (Pause, ResetEmergency, limits, AddIron).
+    public CommandResultMessage HandleCommand(DeviceCommandMessage command)
     {
-        if (command.TargetDeviceId != DeviceId)
-        {
-            return;
-        }
+        ArgumentNullException.ThrowIfNull(command);
 
         string result = command.CommandName switch
         {
-            "Start" => RunCommand(forge => forge.StartProduction()),
-            "Pause" => RunCommand(forge => forge.PauseProduction()),
-            "Stop" => RunCommand(forge => forge.StopProduction()),
-            "EmergencyShutdown" => RunCommand(forge => forge.EmergencyShutdown()),
-            "ResetEmergency" => RunCommand(forge => forge.ResetEmergency()),
-            "SetTarget" when int.TryParse(command.Parameter, out int target)
+            "Start" or "Start Production" => RunCommand(forge => forge.StartProduction()),
+            "Pause" or "Pause Production" => RunCommand(forge => forge.PauseProduction()),
+            "Stop" or "Stop Production" => RunCommand(forge => forge.StopProduction()),
+            "EmergencyShutdown" or "Emergency Stop" => RunCommand(forge => forge.EmergencyShutdown()),
+            "ResetEmergency" or "Reset Emergency" => RunCommand(forge => forge.ResetEmergency()),
+            "SetTarget" or "Set Target Temperature" when int.TryParse(command.Parameter, out int target)
                 => RunCommand(forge => forge.AdjustTemperature(target)),
-            "SetTarget" => "Invalid temperature: enter a whole number.",
-            "AddIron" when int.TryParse(command.Parameter, out int units)
+            "SetTarget" or "Set Target Temperature" => "Invalid temperature: enter a whole number.",
+
+            // Master's +/- buttons move the target by 10C from the current target
+            // (or from the current temperature if no target is set yet).
+            "Increase Temperature" => RunCommand(forge =>
+                forge.AdjustTemperature((forge.Target_temperature ?? forge.Temperature) + 10)),
+            "Decrease Temperature" => RunCommand(forge =>
+                forge.AdjustTemperature((forge.Target_temperature ?? forge.Temperature) - 10)),
+
+            "AddIron" or "Add Iron" when int.TryParse(command.Parameter, out int units)
                 => RunCommand(forge => forge.ReceiveIron(units)),
-            "AddIron" => "Invalid delivery: enter a whole number of units.",
+            "AddIron" or "Add Iron" => "Invalid delivery: enter a whole number of units.",
 
             // Limit commands carry "warning,critical", for example "800,850".
             "SetTemperatureLimits" when TryParseLimits(command.Parameter, out int warning, out int critical)
@@ -83,16 +90,15 @@ internal sealed class ForgeBusAdapter : IDeviceModule
             !result.StartsWith("Unknown", StringComparison.Ordinal) &&
             !result.EndsWith("already stopped.", StringComparison.Ordinal);
 
-        _messageBus.Publish(new CommandResultMessage
+        return new CommandResultMessage
         {
             DeviceId = DeviceId,
             CommandName = command.CommandName,
             Success = success,
             ResultMessage = result,
             Timestamp = DateTime.Now
-        });
+        };
     }
-
     // Reads "warning,critical" (for example "800,850") into two whole numbers.
     // Returns false for anything else, such as "abc", "800" or "800,850,900".
     internal static bool TryParseLimits(string? parameter, out int warning, out int critical)
@@ -167,14 +173,34 @@ internal sealed class ForgeBusAdapter : IDeviceModule
                 "ppm",
                 Math.Clamp(_forge.Smoke_level / 2m, 0m, 100m),
                 ToStatus(_forge.Smoke_status)),
+            // The names below match what master's dashboard shows
+            // in the Forge's "Operational controls" strip.
             new(
-                "Iron stock",
-                _forge.Iron_weight_kg.ToString(),
-                "kg",
+                "Smoke status",
+                _forge.Smoke_status,
+                string.Empty,
+                null,
+                ToStatus(_forge.Smoke_status)),
+            new(
+                "Iron inventory",
+                _forge.Iron_units.ToString(),
+                "units",
                 Math.Clamp(
                     _forge.Iron_units * 100m / Math.Max(1, _forge.Config.Starting_iron_units),
                     0m,
                     100m),
+                ToStatus(_forge.Iron_status)),
+            new(
+                "Iron weight",
+                _forge.Iron_weight_kg.ToString(),
+                "kg",
+                null,
+                ToStatus(_forge.Iron_status)),
+            new(
+                "Inventory status",
+                _forge.Iron_status,
+                string.Empty,
+                null,
                 ToStatus(_forge.Iron_status)),
             new(
                 "Production",
@@ -333,6 +359,9 @@ internal sealed class ForgeBusAdapter : IDeviceModule
 
             _messageBus.Publish(new AlarmRaisedMessage
             {
+                // Alarms about one reading get an ID, so master's alarm tracking
+                // links them to their AlarmClearedMessage. One-off events have none.
+                AlarmId = reading == string.Empty ? string.Empty : $"{telemetry.DeviceId}:{reading}",
                 DeviceId = telemetry.DeviceId,
                 DeviceName = telemetry.DeviceName,
                 Severity = SeverityOf(alarm),

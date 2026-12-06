@@ -1,4 +1,4 @@
-﻿namespace Roundtable_Hold_SCADA_HMI.Source.Messages;
+namespace Roundtable_Hold_SCADA_HMI.Source.Messages;
 
 public sealed record AlarmClearedMessage(
     string DeviceId,

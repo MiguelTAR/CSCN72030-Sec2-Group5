@@ -9,8 +9,13 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Persistence
     public sealed class SQLiteEventRepository : IAsyncDisposable
     {
         private const int MaximumShutdownWaitSeconds = 10;
+        private const int CurrentSchemaVersion = 2;
+        private static readonly TimeSpan MaintenanceRetryInterval =
+            TimeSpan.FromHours(1);
 
         private readonly string _connectionString;
+        private readonly SQLiteEventRepositoryOptions? _options;
+        private readonly string? _backupDirectory;
         private readonly Channel<PersistedEvent> _events;
         private readonly SemaphoreSlim _connectionLock = new(1, 1);
         private readonly CancellationTokenSource _shutdown = new();
@@ -19,13 +24,23 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Persistence
         private bool _schemaCreated;
         private int _isOnline;
         private string? _lastError;
+        private string? _lastMaintenanceError;
+        private DateTime _nextMaintenanceUtc = DateTime.MinValue;
+        private long _lastBackupUtcTicks;
         private long _pendingEventCount;
 
-        public SQLiteEventRepository(string databaseFilePath)
+        public SQLiteEventRepository(
+            string databaseFilePath,
+            SQLiteEventRepositoryOptions? options = null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(databaseFilePath);
+            options?.Validate();
 
             DatabaseFilePath = Path.GetFullPath(databaseFilePath);
+            _options = options;
+            _backupDirectory = options?.BackupDirectory is string backupDirectory
+                ? Path.GetFullPath(backupDirectory)
+                : null;
             _connectionString = new SqliteConnectionStringBuilder
             {
                 DataSource = DatabaseFilePath,
@@ -49,6 +64,20 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Persistence
 
         public string? LastError =>
             Volatile.Read(ref _lastError);
+
+        public string? LastMaintenanceError =>
+            Volatile.Read(ref _lastMaintenanceError);
+
+        public DateTime? LastBackupUtc
+        {
+            get
+            {
+                long ticks = Interlocked.Read(ref _lastBackupUtcTicks);
+                return ticks == 0
+                    ? null
+                    : new DateTime(ticks, DateTimeKind.Utc);
+            }
+        }
 
         public long PendingEventCount =>
             Interlocked.Read(ref _pendingEventCount);
@@ -74,7 +103,9 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Persistence
                 alarm.DeviceId ?? string.Empty,
                 alarm.DeviceName ?? string.Empty,
                 alarm.Severity ?? string.Empty,
-                alarm.Description ?? string.Empty));
+                alarm.Description ?? string.Empty,
+                alarm.AlarmId ?? string.Empty,
+                "Raised"));
         }
 
         public bool QueueAlarmCleared(AlarmClearedMessage alarm)
@@ -83,12 +114,26 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Persistence
             return QueueEvent(new PersistedEvent(
                 PersistedEventType.Alarm,
                 alarm.Timestamp,
-                alarm.DeviceId ?? string.Empty,
-                alarm.DeviceName ?? string.Empty,
+                alarm.DeviceId,
+                alarm.DeviceName,
                 "Cleared",
-                string.IsNullOrWhiteSpace(alarm.AlarmName)
-                    ? alarm.Description ?? string.Empty
-                    : $"{alarm.AlarmName}: {alarm.Description}"));
+                $"{alarm.AlarmName}: {alarm.Description}",
+                alarm.AlarmId,
+                "Resolved"));
+        }
+
+        public bool QueueAlarmAcknowledged(AlarmAcknowledgedMessage alarm)
+        {
+            ArgumentNullException.ThrowIfNull(alarm);
+            return QueueEvent(new PersistedEvent(
+                PersistedEventType.AlarmAcknowledged,
+                alarm.Timestamp,
+                alarm.DeviceId,
+                string.Empty,
+                "Acknowledged",
+                "Alarm acknowledged by operator.",
+                alarm.AlarmId,
+                "Acknowledged"));
         }
 
         public bool QueueCommand(DeviceCommandMessage command)
@@ -163,7 +208,11 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Persistence
                     selections.Add(BuildSelect(
                         "AlarmEvents",
                         "'Alarm'",
-                        "Severity",
+                        "CASE EventKind " +
+                            "WHEN 'Raised' THEN Severity " +
+                            "WHEN 'Acknowledged' THEN 'Acknowledged' " +
+                            "WHEN 'Resolved' THEN 'Cleared' " +
+                            "ELSE Severity END",
                         "Message",
                         filter));
                 }
@@ -204,6 +253,61 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Persistence
 
                 SetOnline();
                 return records;
+            }
+            catch (Exception exception) when (IsStorageFailure(exception))
+            {
+                await SetUnavailableAsync(exception).ConfigureAwait(false);
+                throw;
+            }
+            finally
+            {
+                _connectionLock.Release();
+            }
+        }
+
+        public async Task<IReadOnlyList<ActiveAlarmRecord>> GetActiveAlarmsAsync(
+            CancellationToken cancellationToken = default)
+        {
+            await _connectionLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                SqliteConnection connection =
+                    await GetReadyConnectionAsync(cancellationToken).ConfigureAwait(false);
+                using SqliteCommand command = connection.CreateCommand();
+                command.CommandText = """
+                    SELECT AlarmId, DeviceId, DeviceName, Timestamp, Severity, Message,
+                        EventKind = 'Acknowledged'
+                    FROM AlarmEvents AS alarm
+                    WHERE AlarmId <> ''
+                        AND Id = (
+                            SELECT MAX(latest.Id)
+                            FROM AlarmEvents AS latest
+                            WHERE latest.AlarmId = alarm.AlarmId
+                        )
+                        AND EventKind IN ('Raised', 'Acknowledged')
+                    ORDER BY Timestamp DESC;
+                    """;
+
+                List<ActiveAlarmRecord> alarms = new();
+                using SqliteDataReader reader =
+                    await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    alarms.Add(new ActiveAlarmRecord(
+                        reader.GetString(0),
+                        reader.GetString(1),
+                        reader.GetString(2),
+                        DateTime.Parse(
+                            reader.GetString(3),
+                            CultureInfo.InvariantCulture,
+                            DateTimeStyles.RoundtripKind).ToLocalTime(),
+                        reader.GetString(4),
+                        reader.GetString(5),
+                        reader.GetBoolean(6)));
+                }
+
+                SetOnline();
+                return alarms;
             }
             catch (Exception exception) when (IsStorageFailure(exception))
             {
@@ -263,9 +367,32 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Persistence
             }
         }
 
+        internal async Task RunMaintenanceNowAsync(
+            CancellationToken cancellationToken = default)
+        {
+            await _connectionLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                SqliteConnection connection =
+                    await GetReadyConnectionAsync(cancellationToken).ConfigureAwait(false);
+                _nextMaintenanceUtc = DateTime.MinValue;
+                await RunScheduledMaintenanceAsync(connection, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                _connectionLock.Release();
+            }
+        }
+
         public async ValueTask DisposeAsync()
         {
             _events.Writer.TryComplete();
+            if (PendingEventCount == 0)
+            {
+                _shutdown.Cancel();
+            }
+
             Task shutdownWait = Task.Delay(
                 TimeSpan.FromSeconds(MaximumShutdownWaitSeconds));
             if (await Task.WhenAny(_writerTask, shutdownWait).ConfigureAwait(false) != _writerTask)
@@ -413,6 +540,8 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Persistence
             if (_connection is { State: System.Data.ConnectionState.Open } &&
                 _schemaCreated)
             {
+                await RunScheduledMaintenanceAsync(_connection, cancellationToken)
+                    .ConfigureAwait(false);
                 return _connection;
             }
 
@@ -435,58 +564,259 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Persistence
                     await pragma.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
 
-                using (SqliteCommand schema = connection.CreateCommand())
-                {
-                    schema.CommandText = """
-                        CREATE TABLE IF NOT EXISTS TelemetryEvents (
-                            Id INTEGER PRIMARY KEY AUTOINCREMENT,
-                            Timestamp TEXT NOT NULL,
-                            DeviceId TEXT NOT NULL,
-                            DeviceName TEXT NOT NULL,
-                            Status TEXT NOT NULL,
-                            Summary TEXT NOT NULL
-                        );
-                        CREATE INDEX IF NOT EXISTS IX_TelemetryEvents_Timestamp
-                            ON TelemetryEvents (Timestamp DESC);
-                        CREATE INDEX IF NOT EXISTS IX_TelemetryEvents_Device_Timestamp
-                            ON TelemetryEvents (DeviceId, Timestamp DESC);
-
-                        CREATE TABLE IF NOT EXISTS AlarmEvents (
-                            Id INTEGER PRIMARY KEY AUTOINCREMENT,
-                            Timestamp TEXT NOT NULL,
-                            DeviceId TEXT NOT NULL,
-                            Severity TEXT NOT NULL,
-                            Message TEXT NOT NULL
-                        );
-                        CREATE INDEX IF NOT EXISTS IX_AlarmEvents_Timestamp
-                            ON AlarmEvents (Timestamp DESC);
-                        CREATE INDEX IF NOT EXISTS IX_AlarmEvents_Device_Timestamp
-                            ON AlarmEvents (DeviceId, Timestamp DESC);
-
-                        CREATE TABLE IF NOT EXISTS CommandEvents (
-                            Id INTEGER PRIMARY KEY AUTOINCREMENT,
-                            Timestamp TEXT NOT NULL,
-                            DeviceId TEXT NOT NULL,
-                            CommandName TEXT NOT NULL,
-                            Result TEXT NOT NULL
-                        );
-                        CREATE INDEX IF NOT EXISTS IX_CommandEvents_Timestamp
-                            ON CommandEvents (Timestamp DESC);
-                        CREATE INDEX IF NOT EXISTS IX_CommandEvents_Device_Timestamp
-                            ON CommandEvents (DeviceId, Timestamp DESC);
-                        """;
-                    await schema.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-                }
+                await ApplySchemaMigrationsAsync(connection, cancellationToken)
+                    .ConfigureAwait(false);
 
                 _connection = connection;
                 _schemaCreated = true;
                 SetOnline();
+                await RunScheduledMaintenanceAsync(connection, cancellationToken)
+                    .ConfigureAwait(false);
                 return connection;
             }
             catch
             {
                 await connection.DisposeAsync().ConfigureAwait(false);
                 throw;
+            }
+        }
+
+        private static async Task ApplySchemaMigrationsAsync(
+            SqliteConnection connection,
+            CancellationToken cancellationToken)
+        {
+            using SqliteCommand versionCommand = connection.CreateCommand();
+            versionCommand.CommandText = "PRAGMA user_version;";
+            long version = Convert.ToInt64(
+                await versionCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
+                CultureInfo.InvariantCulture);
+
+            if (version < 0 || version > CurrentSchemaVersion)
+            {
+                throw new InvalidDataException(
+                    $"Database schema version {version} is not supported by this application.");
+            }
+
+            if (version == 0)
+            {
+                using SqliteTransaction transaction = connection.BeginTransaction();
+                using SqliteCommand migration = connection.CreateCommand();
+                migration.Transaction = transaction;
+                migration.CommandText = """
+                    CREATE TABLE IF NOT EXISTS TelemetryEvents (
+                        Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        Timestamp TEXT NOT NULL,
+                        DeviceId TEXT NOT NULL,
+                        DeviceName TEXT NOT NULL,
+                        Status TEXT NOT NULL,
+                        Summary TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS IX_TelemetryEvents_Timestamp
+                        ON TelemetryEvents (Timestamp DESC);
+                    CREATE INDEX IF NOT EXISTS IX_TelemetryEvents_Device_Timestamp
+                        ON TelemetryEvents (DeviceId, Timestamp DESC);
+
+                    CREATE TABLE IF NOT EXISTS AlarmEvents (
+                        Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        Timestamp TEXT NOT NULL,
+                        DeviceId TEXT NOT NULL,
+                        Severity TEXT NOT NULL,
+                        Message TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS IX_AlarmEvents_Timestamp
+                        ON AlarmEvents (Timestamp DESC);
+                    CREATE INDEX IF NOT EXISTS IX_AlarmEvents_Device_Timestamp
+                        ON AlarmEvents (DeviceId, Timestamp DESC);
+
+                    CREATE TABLE IF NOT EXISTS CommandEvents (
+                        Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        Timestamp TEXT NOT NULL,
+                        DeviceId TEXT NOT NULL,
+                        CommandName TEXT NOT NULL,
+                        Result TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS IX_CommandEvents_Timestamp
+                        ON CommandEvents (Timestamp DESC);
+                    CREATE INDEX IF NOT EXISTS IX_CommandEvents_Device_Timestamp
+                        ON CommandEvents (DeviceId, Timestamp DESC);
+                    PRAGMA user_version = 1;
+                    """;
+                await migration.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                transaction.Commit();
+                version = 1;
+            }
+
+            if (version == 1)
+            {
+                using SqliteTransaction transaction = connection.BeginTransaction();
+                using SqliteCommand migration = connection.CreateCommand();
+                migration.Transaction = transaction;
+                migration.CommandText = """
+                    ALTER TABLE AlarmEvents
+                        ADD COLUMN DeviceName TEXT NOT NULL DEFAULT '';
+                    ALTER TABLE AlarmEvents
+                        ADD COLUMN AlarmId TEXT NOT NULL DEFAULT '';
+                    ALTER TABLE AlarmEvents
+                        ADD COLUMN EventKind TEXT NOT NULL DEFAULT 'Historical';
+                    CREATE INDEX IF NOT EXISTS IX_AlarmEvents_AlarmId_Id
+                        ON AlarmEvents (AlarmId, Id DESC);
+                    PRAGMA user_version = 2;
+                    """;
+                await migration.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                transaction.Commit();
+            }
+        }
+
+        private async Task RunScheduledMaintenanceAsync(
+            SqliteConnection connection,
+            CancellationToken cancellationToken)
+        {
+            if (_options is null || DateTime.UtcNow < _nextMaintenanceUtc)
+            {
+                return;
+            }
+
+            DateTime now = DateTime.UtcNow;
+            _nextMaintenanceUtc = now + _options.MaintenanceInterval;
+            try
+            {
+                if (_backupDirectory is not null)
+                {
+                    DateTime? latestBackup = GetMostRecentBackupTimestamp();
+                    Interlocked.Exchange(
+                        ref _lastBackupUtcTicks,
+                        latestBackup?.Ticks ?? 0);
+
+                    if (!latestBackup.HasValue ||
+                        now - latestBackup.Value >= _options.BackupInterval)
+                    {
+                        await CreateBackupAsync(connection, now, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                }
+
+                if (_options.EventRetention is TimeSpan eventRetention)
+                {
+                    await PruneExpiredEventsAsync(
+                        connection,
+                        now - eventRetention,
+                        cancellationToken).ConfigureAwait(false);
+                }
+
+                if (_backupDirectory is not null &&
+                    _options.BackupRetention is TimeSpan backupRetention)
+                {
+                    PruneExpiredBackups(now - backupRetention);
+                }
+
+                Volatile.Write(ref _lastMaintenanceError, null);
+            }
+            catch (Exception exception) when (IsMaintenanceFailure(exception))
+            {
+                Volatile.Write(ref _lastMaintenanceError, exception.Message);
+                _nextMaintenanceUtc = DateTime.UtcNow + MaintenanceRetryInterval;
+            }
+        }
+
+        private DateTime? GetMostRecentBackupTimestamp()
+        {
+            if (_backupDirectory is null || !Directory.Exists(_backupDirectory))
+            {
+                return null;
+            }
+
+            string pattern = $"{Path.GetFileNameWithoutExtension(DatabaseFilePath)}-*.db";
+            DateTime? latest = null;
+            foreach (string backupPath in Directory.EnumerateFiles(_backupDirectory, pattern))
+            {
+                DateTime timestamp = File.GetLastWriteTimeUtc(backupPath);
+                if (!latest.HasValue || timestamp > latest.Value)
+                {
+                    latest = timestamp;
+                }
+            }
+
+            return latest;
+        }
+
+        private async Task CreateBackupAsync(
+            SqliteConnection source,
+            DateTime backupTimeUtc,
+            CancellationToken cancellationToken)
+        {
+            if (_backupDirectory is null)
+            {
+                return;
+            }
+
+            Directory.CreateDirectory(_backupDirectory);
+            string timestamp = backupTimeUtc.ToString(
+                "yyyyMMdd-HHmmssfffffff'Z'",
+                CultureInfo.InvariantCulture);
+            string baseName = Path.GetFileNameWithoutExtension(DatabaseFilePath);
+            string backupPath = Path.Combine(
+                _backupDirectory,
+                $"{baseName}-{timestamp}.db");
+            string temporaryPath = $"{backupPath}.partial";
+            try
+            {
+                SqliteConnectionStringBuilder destinationOptions = new()
+                {
+                    DataSource = temporaryPath,
+                    Mode = SqliteOpenMode.ReadWriteCreate,
+                    Pooling = false
+                };
+                await using SqliteConnection destination =
+                    new(destinationOptions.ToString());
+                await destination.OpenAsync(cancellationToken).ConfigureAwait(false);
+                source.BackupDatabase(destination);
+                await destination.CloseAsync().ConfigureAwait(false);
+                File.Move(temporaryPath, backupPath);
+                Interlocked.Exchange(ref _lastBackupUtcTicks, backupTimeUtc.Ticks);
+            }
+            finally
+            {
+                if (File.Exists(temporaryPath))
+                {
+                    File.Delete(temporaryPath);
+                }
+            }
+        }
+
+        private static async Task PruneExpiredEventsAsync(
+            SqliteConnection connection,
+            DateTime cutoffUtc,
+            CancellationToken cancellationToken)
+        {
+            using SqliteTransaction transaction = connection.BeginTransaction();
+            using SqliteCommand command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                DELETE FROM TelemetryEvents WHERE Timestamp < @cutoff;
+                DELETE FROM AlarmEvents WHERE Timestamp < @cutoff;
+                DELETE FROM CommandEvents WHERE Timestamp < @cutoff;
+                """;
+            command.Parameters.AddWithValue(
+                "@cutoff",
+                cutoffUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            transaction.Commit();
+        }
+
+        private void PruneExpiredBackups(DateTime cutoffUtc)
+        {
+            if (_backupDirectory is null || !Directory.Exists(_backupDirectory))
+            {
+                return;
+            }
+
+            string pattern = $"{Path.GetFileNameWithoutExtension(DatabaseFilePath)}-*.db";
+            foreach (string backupPath in Directory.EnumerateFiles(_backupDirectory, pattern))
+            {
+                if (File.GetLastWriteTimeUtc(backupPath) < cutoffUtc)
+                {
+                    File.Delete(backupPath);
+                }
             }
         }
 
@@ -511,8 +841,19 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Persistence
                     "VALUES (@timestamp, @deviceId, @deviceName, @status, @message);",
                 PersistedEventType.Alarm =>
                     "INSERT INTO AlarmEvents " +
-                    "(Timestamp, DeviceId, Severity, Message) " +
-                    "VALUES (@timestamp, @deviceId, @status, @message);",
+                    "(Timestamp, DeviceId, DeviceName, Severity, Message, AlarmId, EventKind) " +
+                    "VALUES (@timestamp, @deviceId, @deviceName, @status, @message, " +
+                    "@alarmId, @eventKind);",
+                PersistedEventType.AlarmAcknowledged =>
+                    "INSERT INTO AlarmEvents " +
+                    "(Timestamp, DeviceId, DeviceName, Severity, Message, AlarmId, EventKind) " +
+                    "SELECT @timestamp, @deviceId, @deviceName, current.Severity, " +
+                    "@message, @alarmId, @eventKind " +
+                    "FROM AlarmEvents AS current " +
+                    "WHERE current.AlarmId = @alarmId " +
+                    "AND current.Id = (SELECT MAX(latest.Id) FROM AlarmEvents AS latest " +
+                    "WHERE latest.AlarmId = @alarmId) " +
+                    "AND current.EventKind = 'Raised';",
                 PersistedEventType.Command =>
                     "INSERT INTO CommandEvents " +
                     "(Timestamp, DeviceId, CommandName, Result) " +
@@ -520,9 +861,16 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Persistence
                 _ => throw new ArgumentOutOfRangeException(nameof(persistedEvent))
             };
 
-            if (persistedEvent.Type != PersistedEventType.Alarm)
+            if (persistedEvent.Type is not (
+                PersistedEventType.Alarm or PersistedEventType.AlarmAcknowledged))
             {
                 command.Parameters.AddWithValue("@deviceName", persistedEvent.DeviceName);
+            }
+            else
+            {
+                command.Parameters.AddWithValue("@deviceName", persistedEvent.DeviceName);
+                command.Parameters.AddWithValue("@alarmId", persistedEvent.AlarmId);
+                command.Parameters.AddWithValue("@eventKind", persistedEvent.EventKind);
             }
 
             command.Parameters.AddWithValue("@status", persistedEvent.Status);
@@ -621,12 +969,17 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Persistence
 
         private static bool IsStorageFailure(Exception exception) =>
             exception is SqliteException or IOException or UnauthorizedAccessException or
-                System.Security.SecurityException;
+                InvalidDataException or System.Security.SecurityException;
+
+        private static bool IsMaintenanceFailure(Exception exception) =>
+            IsStorageFailure(exception) ||
+            exception is ArgumentException or NotSupportedException;
 
         private enum PersistedEventType
         {
             Telemetry,
             Alarm,
+            AlarmAcknowledged,
             Command
         }
 
@@ -636,6 +989,8 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Persistence
             string DeviceId,
             string DeviceName,
             string Status,
-            string Message);
+            string Message,
+            string AlarmId = "",
+            string EventKind = "");
     }
 }

@@ -15,6 +15,15 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Persistence
         string Status,
         string Message);
 
+    public sealed record ActiveAlarmRecord(
+        string AlarmId,
+        string DeviceId,
+        string DeviceName,
+        DateTime Timestamp,
+        string Severity,
+        string Message,
+        bool IsAcknowledged);
+
     public sealed record DatabaseStatistics(
         string FilePath,
         long FileSizeBytes,

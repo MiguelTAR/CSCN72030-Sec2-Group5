@@ -4,7 +4,6 @@ using Roundtable_Hold_SCADA_HMI.Source.Communication;
 using Roundtable_Hold_SCADA_HMI.Source.Forge;
 using Roundtable_Hold_SCADA_HMI.Source.GrandHall;
 using Roundtable_Hold_SCADA_HMI.Source.Library;
-using Roundtable_Hold_SCADA_HMI.Source.Messages;
 using Roundtable_Hold_SCADA_HMI.Source.Persistence;
 
 namespace Roundtable_Hold_SCADA_HMI
@@ -21,37 +20,37 @@ namespace Roundtable_Hold_SCADA_HMI
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "RoundtableHold");
             string databasePath = Path.Combine(dataDirectory, "events.db");
+            SQLiteEventRepositoryOptions databaseOptions = new()
+            {
+                BackupDirectory = Path.Combine(dataDirectory, "Database", "backup"),
+                EventRetention = TimeSpan.FromDays(30),
+                BackupRetention = TimeSpan.FromDays(30),
+                BackupInterval = TimeSpan.FromDays(7),
+                MaintenanceInterval = TimeSpan.FromDays(1)
+            };
             await using SQLiteEventRepository eventRepository =
-                new(databasePath);
+                new(databasePath, databaseOptions);
             DashboardForm dashboard = new DashboardForm(bus, eventRepository);
 
-            Dashboard devices = new Dashboard();
+            // forge-original-test: this branch's own Forge (not master's), connected
+            // to the bus and the command router through ForgeBusAdapter.
+            ForgeBusAdapter forge = new(bus);
+            ChamberModule chamber = new(bus);
             string libraryCsvPath = Path.Combine(
                 AppContext.BaseDirectory,
                 "Data",
                 "LibraryData.csv");
+            GideonLibrarySystem library = new(bus, libraryCsvPath);
+            GrandHallModule grandHall = new(bus);
+            using DeviceCommandRouter commandRouter =
+                new(bus, [forge, chamber, library, grandHall]);
 
-            // forge-original-test: run the original forge-system Forge code
-            // through a small adapter that connects it to the message bus.
-            devices.RegisterDevice(new ForgeBusAdapter(bus));
-            // Fia's Chamber (master's newer version): sends iron deliveries to the Forge.
-            // Its commands (Receive Delivery, Start/Stop Conveyor, door, lights)
-            // come from the dashboard through the bus and its reply goes back the same way.
-            ChamberModule chamber = new(bus);
+            Dashboard devices = new Dashboard();
+
+            devices.RegisterDevice(forge);
             devices.RegisterDevice(chamber);
-            bus.Subscribe<DeviceCommandMessage>(command =>
-            {
-                if (command.TargetDeviceId != chamber.DeviceId)
-                {
-                    return;
-                }
-
-                CommandResultMessage result = chamber.HandleCommand(command);
-                result.CommandName = command.CommandName;
-                bus.Publish(result);
-            });
-            devices.RegisterDevice(new GideonLibrarySystem(bus, libraryCsvPath));
-            devices.RegisterDevice(new GrandHallModule(bus));
+            devices.RegisterDevice(library);
+            devices.RegisterDevice(grandHall);
 
             dashboard.Shown += (_, _) => devices.StartMonitoring();
             dashboard.FormClosed += (_, _) => devices.StopMonitoring();

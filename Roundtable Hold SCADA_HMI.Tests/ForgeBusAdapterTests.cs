@@ -14,6 +14,14 @@ public sealed class ForgeBusAdapterTests
 {
     private const string ForgeId = "FORGE-001";
 
+    // Makes the Forge and connects it to master's command router, like Program.cs does.
+    private static ForgeBusAdapter NewForge(RoundTableMessageBus bus)
+    {
+        ForgeBusAdapter forge = new(bus);
+        _ = new DeviceCommandRouter(bus, [forge]);
+        return forge;
+    }
+
     // Sends one command through the bus and returns the Forge's reply.
     private static CommandResultMessage Send(
         RoundTableMessageBus bus,
@@ -56,7 +64,7 @@ public sealed class ForgeBusAdapterTests
     public void ValidTargetTemperatureSucceeds()
     {
         RoundTableMessageBus bus = new();
-        _ = new ForgeBusAdapter(bus);
+        _ = NewForge(bus);
 
         CommandResultMessage reply = Send(bus, "SetTarget", "600");
 
@@ -68,7 +76,7 @@ public sealed class ForgeBusAdapterTests
     public void ValidLimitCommandsSucceed()
     {
         RoundTableMessageBus bus = new();
-        _ = new ForgeBusAdapter(bus);
+        _ = NewForge(bus);
 
         CommandResultMessage temperature = Send(bus, "SetTemperatureLimits", "820,880");
         CommandResultMessage fuel = Send(bus, "SetFuelLimits", "40, 20");
@@ -82,13 +90,45 @@ public sealed class ForgeBusAdapterTests
         Assert.Equal("Health limits set: Warning at 60%, Critical at 40%.", health.ResultMessage);
     }
 
+    [Fact]
+    public void MasterDashboardButtonNamesWork()
+    {
+        RoundTableMessageBus bus = new();
+        ForgeBusAdapter adapter = NewForge(bus);
+        SetReadings(adapter, 700, 99, 100);
+
+        Assert.Equal("Temperature set to 800C.", Send(bus, "Set Target Temperature", "800").ResultMessage);
+        Assert.Equal("Temperature set to 810C.", Send(bus, "Increase Temperature").ResultMessage);
+        Assert.Equal("Temperature set to 800C.", Send(bus, "Decrease Temperature").ResultMessage);
+        Assert.Equal("Production started.", Send(bus, "Start Production").ResultMessage);
+        Assert.Equal("Production paused.", Send(bus, "Pause Production").ResultMessage);
+        Assert.Equal("Production stopped.", Send(bus, "Stop Production").ResultMessage);
+        Assert.Equal("EMERGENCY SHUTDOWN: forge stopped.", Send(bus, "Emergency Stop").ResultMessage);
+        Assert.Equal("Emergency cleared. Forge is stopped and ready.", Send(bus, "Reset Emergency").ResultMessage);
+        Assert.True(Send(bus, "Add Iron", "5").Success);
+    }
+
+    [Fact]
+    public void IncreaseIsRefusedAtTheCriticalLimit()
+    {
+        RoundTableMessageBus bus = new();
+        ForgeBusAdapter adapter = NewForge(bus);
+        SetReadings(adapter, 700, 99, 100);
+        Send(bus, "Set Target Temperature", "840");
+
+        CommandResultMessage reply = Send(bus, "Increase Temperature");
+
+        Assert.False(reply.Success);
+        Assert.Equal("Invalid temperature: must be below 850.", reply.ResultMessage);
+    }
+
     // ---------- Invalid commands ----------
 
     [Fact]
     public void NonNumberTargetIsRejected()
     {
         RoundTableMessageBus bus = new();
-        _ = new ForgeBusAdapter(bus);
+        _ = NewForge(bus);
 
         CommandResultMessage reply = Send(bus, "SetTarget", "abc");
 
@@ -100,7 +140,7 @@ public sealed class ForgeBusAdapterTests
     public void OutOfRangeTargetIsRejected()
     {
         RoundTableMessageBus bus = new();
-        _ = new ForgeBusAdapter(bus);
+        _ = NewForge(bus);
 
         CommandResultMessage tooHot = Send(bus, "SetTarget", "2000");
         CommandResultMessage belowZero = Send(bus, "SetTarget", "-5");
@@ -115,7 +155,7 @@ public sealed class ForgeBusAdapterTests
     public void UnknownCommandIsRejected()
     {
         RoundTableMessageBus bus = new();
-        _ = new ForgeBusAdapter(bus);
+        _ = NewForge(bus);
 
         CommandResultMessage reply = Send(bus, "Fly");
 
@@ -127,7 +167,7 @@ public sealed class ForgeBusAdapterTests
     public void BadLimitParametersAreRejected()
     {
         RoundTableMessageBus bus = new();
-        _ = new ForgeBusAdapter(bus);
+        _ = NewForge(bus);
 
         CommandResultMessage notNumbers = Send(bus, "SetTemperatureLimits", "abc");
         CommandResultMessage oneNumber = Send(bus, "SetFuelLimits", "40");
@@ -148,27 +188,13 @@ public sealed class ForgeBusAdapterTests
         Assert.Equal("Invalid limits: fuel limits must be between 0 and 100%.", outOfRange.ResultMessage);
     }
 
-    [Fact]
-    public void CommandsForOtherDevicesAreIgnored()
-    {
-        RoundTableMessageBus bus = new();
-        _ = new ForgeBusAdapter(bus);
-        CommandResultMessage? reply = null;
-        using IDisposable subscription =
-            bus.Subscribe<CommandResultMessage>(result => reply = result);
-
-        bus.Publish(new DeviceCommandMessage { TargetDeviceId = "CHAMBER-001", CommandName = "Start" });
-
-        Assert.Null(reply);
-    }
-
     // ---------- Alarms on the bus ----------
 
     [Fact]
     public void WarningCriticalAndClearAreAllPublishedWithTheirSeverity()
     {
         RoundTableMessageBus bus = new();
-        ForgeBusAdapter adapter = new(bus);
+        ForgeBusAdapter adapter = NewForge(bus);
         List<AlarmRaisedMessage> alarms = new();
         List<AlarmClearedMessage> cleared = new();
         using IDisposable subscription = bus.Subscribe<AlarmRaisedMessage>(alarms.Add);
@@ -204,7 +230,7 @@ public sealed class ForgeBusAdapterTests
     public void SmokeAlarmIsRaisedAndClearedOnTheBus()
     {
         RoundTableMessageBus bus = new();
-        ForgeBusAdapter adapter = new(bus);
+        ForgeBusAdapter adapter = NewForge(bus);
         List<AlarmRaisedMessage> alarms = new();
         List<AlarmClearedMessage> cleared = new();
         using IDisposable subscription = bus.Subscribe<AlarmRaisedMessage>(alarms.Add);
@@ -223,7 +249,7 @@ public sealed class ForgeBusAdapterTests
     public void AddIronCommandValidAndInvalid()
     {
         RoundTableMessageBus bus = new();
-        _ = new ForgeBusAdapter(bus);
+        _ = NewForge(bus);
 
         CommandResultMessage valid = Send(bus, "AddIron", "4");
         CommandResultMessage notNumber = Send(bus, "AddIron", "abc");
@@ -241,7 +267,7 @@ public sealed class ForgeBusAdapterTests
     public void ChamberIronDeliveryIsAddedOnce()
     {
         RoundTableMessageBus bus = new();
-        ForgeBusAdapter adapter = new(bus);
+        ForgeBusAdapter adapter = NewForge(bus);
         InventoryDeliveryCompletedMessage delivery = new(Guid.NewGuid(), "CHAMBER-001", 5, DateTime.Now);
 
         bus.Publish(delivery);
@@ -256,7 +282,7 @@ public sealed class ForgeBusAdapterTests
     public async Task ChamberConveyorDeliveryRefillsTheForge()
     {
         RoundTableMessageBus bus = new();
-        ForgeBusAdapter forge = new(bus);
+        ForgeBusAdapter forge = NewForge(bus);
         ChamberModule chamber = new(bus);
 
         try
@@ -317,7 +343,7 @@ public sealed class ForgeBusAdapterTests
     public void LimitCommandThatChangesStatusPublishesAnAlarm()
     {
         RoundTableMessageBus bus = new();
-        ForgeBusAdapter adapter = new(bus);
+        ForgeBusAdapter adapter = NewForge(bus);
         SetReadings(adapter, 780, 99, 100);
         List<AlarmRaisedMessage> alarms = new();
         using IDisposable subscription = bus.Subscribe<AlarmRaisedMessage>(alarms.Add);
@@ -333,7 +359,7 @@ public sealed class ForgeBusAdapterTests
     public void ActiveAlarmsShowInTelemetryAndClear()
     {
         RoundTableMessageBus bus = new();
-        ForgeBusAdapter adapter = new(bus);
+        ForgeBusAdapter adapter = NewForge(bus);
 
         SetReadings(adapter, 860, 99, 100);
         Assert.Contains(
@@ -368,7 +394,7 @@ public sealed class ForgeBusAdapterTests
             using IDisposable commandAudit = bus.Subscribe<DeviceCommandMessage>(command => repository.QueueCommand(command));
             using IDisposable resultAudit = bus.Subscribe<CommandResultMessage>(result => repository.QueueCommandResult(result));
 
-            ForgeBusAdapter adapter = new(bus);
+            ForgeBusAdapter adapter = NewForge(bus);
             SetReadings(adapter, 803, 99, 100);
             SetReadings(adapter, 860, 99, 100);
             SetReadings(adapter, 700, 99, 100);

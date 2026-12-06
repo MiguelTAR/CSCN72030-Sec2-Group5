@@ -29,6 +29,7 @@ public sealed record LibrarySnapshot(
 {
     public IReadOnlyList<LibraryAlarm> AlarmDetails { get; init; } =
         Array.Empty<LibraryAlarm>();
+    public int SmokeLevelPpm { get; init; }
 }
 
 public sealed record LibraryFrame(
@@ -38,7 +39,8 @@ public sealed record LibraryFrame(
     decimal IntegrityValue,
     ResearchActivity ResearchStatus,
     BackupCondition BackupStatus,
-    bool SourceAvailable);
+    bool SourceAvailable,
+    int SmokeLevelPpm = 0);
 
 public sealed record LibraryState(
     int RecordCount,
