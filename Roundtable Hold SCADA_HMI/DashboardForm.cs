@@ -154,6 +154,9 @@ namespace Roundtable_Hold_SCADA_HMI
         // forge-original-test: shows the result of the last Forge command.
         private Label? _forgeCommandResultLabel;
 
+        // Shows the result of the last Chamber command.
+        private Label? _chamberCommandResultLabel;
+
         private string? _activeRoomPageId;
 
         // =========================================================
@@ -1103,6 +1106,92 @@ namespace Roundtable_Hold_SCADA_HMI
                     ShowForgeCommandResult(message);
                 }
             }
+            else if (message.DeviceId == ChamberDeviceId)
+            {
+                if (InvokeRequired)
+                {
+                    BeginInvoke(() => ShowChamberCommandResult(message));
+                }
+                else
+                {
+                    ShowChamberCommandResult(message);
+                }
+            }
+        }
+
+        private void ShowChamberCommandResult(CommandResultMessage message)
+        {
+            if (_chamberCommandResultLabel is null || _chamberCommandResultLabel.IsDisposed)
+            {
+                return;
+            }
+
+            _chamberCommandResultLabel.Text =
+                $"{message.Timestamp:HH:mm:ss}  {message.CommandName}: {message.ResultMessage}";
+            _chamberCommandResultLabel.ForeColor = message.Success
+                ? Color.MediumSeaGreen
+                : Color.IndianRed;
+        }
+
+        // Chamber command panel: deliveries go onto the conveyor, and each one the
+        // conveyor finishes is sent to the Forge as iron (10 units).
+        private Panel CreateChamberCommandPanel()
+        {
+            Panel panel = new()
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.FromArgb(18, 39, 49),
+                Padding = new Padding(14, 8, 14, 6)
+            };
+
+            FlowLayoutPanel buttons = new()
+            {
+                Dock = DockStyle.Top,
+                Height = 40,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                BackColor = Color.Transparent
+            };
+
+            foreach (string commandName in new[]
+            {
+                "Receive Delivery", "Start Conveyor", "Stop Conveyor",
+                "Open Door", "Close Door", "Lights On", "Lights Off"
+            })
+            {
+                Button button = new()
+                {
+                    Text = commandName,
+                    AutoSize = true,
+                    Height = 32,
+                    Margin = new Padding(0, 0, 8, 0),
+                    FlatStyle = FlatStyle.Flat,
+                    ForeColor = _primaryTextColor,
+                    BackColor = Color.FromArgb(25, 50, 61),
+                    Cursor = Cursors.Hand
+                };
+                button.FlatAppearance.BorderColor = Color.FromArgb(75, 98, 108);
+                button.Click += (_, _) => _messageBus.Publish(new DeviceCommandMessage
+                {
+                    TargetDeviceId = ChamberDeviceId,
+                    CommandName = commandName,
+                    Timestamp = DateTime.Now
+                });
+                buttons.Controls.Add(button);
+            }
+
+            _chamberCommandResultLabel = new Label
+            {
+                Dock = DockStyle.Bottom,
+                Height = 22,
+                Text = "CHAMBER COMMANDS  /  Receive Delivery, then Start Conveyor to send iron to the Forge",
+                ForeColor = _secondaryTextColor,
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold)
+            };
+
+            panel.Controls.Add(buttons);
+            panel.Controls.Add(_chamberCommandResultLabel);
+            return panel;
         }
 
         // forge-original-test: Forge command panel.
@@ -1395,7 +1484,7 @@ namespace Roundtable_Hold_SCADA_HMI
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = deviceId == ForgeDeviceId ? 3 : 2,
+                RowCount = deviceId is ForgeDeviceId or ChamberDeviceId ? 3 : 2,
                 BackColor = _backgroundColor,
                 Padding = new Padding(12)
             };
@@ -1404,6 +1493,11 @@ namespace Roundtable_Hold_SCADA_HMI
             {
                 // forge-original-test: command panel row under the header.
                 layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 116F));
+            }
+            else if (deviceId == ChamberDeviceId)
+            {
+                // Chamber controls (deliveries, conveyor, door, lights).
+                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 78F));
             }
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
@@ -1516,6 +1610,11 @@ namespace Roundtable_Hold_SCADA_HMI
             if (deviceId == ForgeDeviceId)
             {
                 layout.Controls.Add(CreateForgeCommandPanel(), 0, 1);
+                layout.Controls.Add(content, 0, 2);
+            }
+            else if (deviceId == ChamberDeviceId)
+            {
+                layout.Controls.Add(CreateChamberCommandPanel(), 0, 1);
                 layout.Controls.Add(content, 0, 2);
             }
             else

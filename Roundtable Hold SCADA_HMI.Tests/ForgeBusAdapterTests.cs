@@ -1,7 +1,9 @@
-﻿using Microsoft.Data.Sqlite;
+using Microsoft.Data.Sqlite;
+using Roundtable_Hold_SCADA_HMI.Source.Chamber;
 using Roundtable_Hold_SCADA_HMI.Source.Communication;
 using Roundtable_Hold_SCADA_HMI.Source.Forge;
 using Roundtable_Hold_SCADA_HMI.Source.Messages;
+using Roundtable_Hold_SCADA_HMI.Source.Models;
 using Roundtable_Hold_SCADA_HMI.Source.Persistence;
 
 namespace RoundtableHold.Tests;
@@ -248,6 +250,51 @@ public sealed class ForgeBusAdapterTests
 
         // Started with 30; only the first Chamber delivery counts.
         Assert.Equal("35", IronUnits(adapter));
+    }
+
+    [Fact]
+    public async Task ChamberConveyorDeliveryRefillsTheForge()
+    {
+        RoundTableMessageBus bus = new();
+        ForgeBusAdapter forge = new(bus);
+        ChamberModule chamber = new(bus);
+
+        try
+        {
+            chamber.Initialize();
+            chamber.StartMonitoring();
+
+            // Wait for the Chamber to read its first CSV row (it refuses commands while offline).
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            while (chamber.GetTelemetry().Status == DeviceStatus.Offline && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(20);
+            }
+
+            Assert.True(chamber.HandleCommand(new DeviceCommandMessage
+            {
+                TargetDeviceId = chamber.DeviceId,
+                CommandName = "Receive Delivery"
+            }).Success);
+            Assert.True(chamber.HandleCommand(new DeviceCommandMessage
+            {
+                TargetDeviceId = chamber.DeviceId,
+                CommandName = "Start Conveyor"
+            }).Success);
+            Assert.True(chamber.ProcessNextDelivery());
+
+            // The Forge started with 30 units; the Chamber delivers 10.
+            Assert.Equal("40", IronUnits(forge));
+        }
+        finally
+        {
+            chamber.StopMonitoring();
+            chamber.HandleCommand(new DeviceCommandMessage
+            {
+                TargetDeviceId = chamber.DeviceId,
+                CommandName = "Stop Conveyor"
+            });
+        }
     }
 
     private static string IronUnits(ForgeBusAdapter adapter) =>

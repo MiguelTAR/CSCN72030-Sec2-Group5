@@ -2,6 +2,10 @@
 {
     public class AlarmRaisedMessage
     {
+        // Links a raised alarm to its later AlarmClearedMessage (used by the Chamber).
+        public string AlarmId { get; set; }
+            = string.Empty;
+
         public string DeviceId { get; set; }
             = string.Empty;
 

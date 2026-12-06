@@ -4,6 +4,7 @@ using Roundtable_Hold_SCADA_HMI.Source.Communication;
 using Roundtable_Hold_SCADA_HMI.Source.Forge;
 using Roundtable_Hold_SCADA_HMI.Source.GrandHall;
 using Roundtable_Hold_SCADA_HMI.Source.Library;
+using Roundtable_Hold_SCADA_HMI.Source.Messages;
 using Roundtable_Hold_SCADA_HMI.Source.Persistence;
 
 namespace Roundtable_Hold_SCADA_HMI
@@ -33,7 +34,22 @@ namespace Roundtable_Hold_SCADA_HMI
             // forge-original-test: run the original forge-system Forge code
             // through a small adapter that connects it to the message bus.
             devices.RegisterDevice(new ForgeBusAdapter(bus));
-            devices.RegisterDevice(new ChamberModule(bus));
+            // Fia's Chamber (master's newer version): sends iron deliveries to the Forge.
+            // Its commands (Receive Delivery, Start/Stop Conveyor, door, lights)
+            // come from the dashboard through the bus and its reply goes back the same way.
+            ChamberModule chamber = new(bus);
+            devices.RegisterDevice(chamber);
+            bus.Subscribe<DeviceCommandMessage>(command =>
+            {
+                if (command.TargetDeviceId != chamber.DeviceId)
+                {
+                    return;
+                }
+
+                CommandResultMessage result = chamber.HandleCommand(command);
+                result.CommandName = command.CommandName;
+                bus.Publish(result);
+            });
             devices.RegisterDevice(new GideonLibrarySystem(bus, libraryCsvPath));
             devices.RegisterDevice(new GrandHallModule(bus));
 
