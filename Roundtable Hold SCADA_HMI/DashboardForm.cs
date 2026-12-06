@@ -16,7 +16,6 @@ namespace Roundtable_Hold_SCADA_HMI
     public partial class DashboardForm : Form
     {
         private const string ForgeDeviceId = "FORGE-001";
-        private readonly ToolTip _forgeLimitsToolTip = new();
         private const string ChamberDeviceId = "CHAMBER-001";
         private const string LibraryDeviceId = "LIBRARY-001";
         private const string GrandHallDeviceId = "HALL-001";
@@ -1589,7 +1588,7 @@ namespace Roundtable_Hold_SCADA_HMI
 
                 TextBox limitsInput = new()
                 {
-                    Width = 80,
+                    Width = 95,
                     Height = 29,
                     MaxLength = 9,
                     AccessibleName = "Forge limits input",
@@ -1602,9 +1601,6 @@ namespace Roundtable_Hold_SCADA_HMI
                     Margin = new Padding(3, 5, 3, 3)
                 };
                 actions.Controls.Add(limitsInput);
-                _forgeLimitsToolTip.SetToolTip(
-                    limitsInput,
-                    "Type the warning number, a comma, then the critical number (for example 800,850). Then click Temp, Fuel or Health.");
                 AddRoomCommandButton(actions, deviceId, "Temp Limits", "SetTemperatureLimits", 105,
                     () => limitsInput.Text);
                 AddRoomCommandButton(actions, deviceId, "Fuel Limits", "SetFuelLimits", 100,
