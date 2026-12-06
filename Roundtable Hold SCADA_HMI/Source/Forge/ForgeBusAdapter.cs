@@ -12,9 +12,11 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge;
 //   1. drives ReadNextRow() on a 3-second timer,
 //   2. publishes each reading as a TelemetryUpdatedMessage,
 //   3. publishes any new entries in ForgeAlarms as AlarmRaisedMessage
-//      (Critical, Warning, or Cleared when a reading returns to normal).
+//      (Critical or Warning).
 // It also turns DeviceCommandMessages into the ForgeCommands, including the
-// limit commands (SetTemperatureLimits / SetFuelLimits / SetHealthLimits).
+// limit commands (SetTemperatureLimits / SetFuelLimits / SetHealthLimits)
+// and AddIron, and passes Chamber iron deliveries to ReceiveIron.
+// When a reading returns to normal it publishes an AlarmClearedMessage.
 internal sealed class ForgeBusAdapter : IDeviceModule
 {
     private readonly IMessageBus _messageBus;
@@ -22,6 +24,7 @@ internal sealed class ForgeBusAdapter : IDeviceModule
     private readonly object _sync = new();
     private System.Threading.Timer? _timer;
     private int _alarmsPublished;
+    private readonly HashSet<Guid> _deliveriesReceived = new();
 
     public ForgeBusAdapter(IMessageBus messageBus)
     {
@@ -30,6 +33,9 @@ internal sealed class ForgeBusAdapter : IDeviceModule
 
         // Commands arrive from the HMI through the bus (SRS FR-09).
         _messageBus.Subscribe<DeviceCommandMessage>(HandleCommand);
+
+        // Iron deliveries from the Chamber refill the Forge's stock.
+        _messageBus.Subscribe<InventoryDeliveryCompletedMessage>(HandleIronDelivery);
     }
 
     // Translates a DeviceCommandMessage into one of the original
@@ -51,6 +57,9 @@ internal sealed class ForgeBusAdapter : IDeviceModule
             "SetTarget" when int.TryParse(command.Parameter, out int target)
                 => RunCommand(forge => forge.AdjustTemperature(target)),
             "SetTarget" => "Invalid temperature: enter a whole number.",
+            "AddIron" when int.TryParse(command.Parameter, out int units)
+                => RunCommand(forge => forge.ReceiveIron(units)),
+            "AddIron" => "Invalid delivery: enter a whole number of units.",
 
             // Limit commands carry "warning,critical", for example "800,850".
             "SetTemperatureLimits" when TryParseLimits(command.Parameter, out int warning, out int critical)
@@ -152,6 +161,21 @@ internal sealed class ForgeBusAdapter : IDeviceModule
                 "%",
                 Math.Clamp(_forge.Equipment_health, 0, 100),
                 ToStatus(_forge.Equipment_health_status)),
+            new(
+                "Smoke level",
+                _forge.Smoke_level.ToString(),
+                "ppm",
+                Math.Clamp(_forge.Smoke_level / 2m, 0m, 100m),
+                ToStatus(_forge.Smoke_status)),
+            new(
+                "Iron stock",
+                _forge.Iron_weight_kg.ToString(),
+                "kg",
+                Math.Clamp(
+                    _forge.Iron_units * 100m / Math.Max(1, _forge.Config.Starting_iron_units),
+                    0m,
+                    100m),
+                ToStatus(_forge.Iron_status)),
             new(
                 "Production",
                 _forge.Production_status.Replace('_', ' '),
@@ -275,19 +299,38 @@ internal sealed class ForgeBusAdapter : IDeviceModule
     {
         DeviceTelemetry telemetry;
         string[] newAlarms;
+        string[] newAlarmReadings;
 
         lock (_sync)
         {
             telemetry = BuildTelemetry();
             List<string> alarms = _forge.Alarms.Alarm_list;
             newAlarms = alarms.Skip(_alarmsPublished).ToArray();
+            newAlarmReadings = _forge.Alarms.Alarm_readings.Skip(_alarmsPublished).ToArray();
             _alarmsPublished = alarms.Count;
         }
 
         _messageBus.Publish(new TelemetryUpdatedMessage(telemetry));
 
-        foreach (string alarm in newAlarms)
+        for (int i = 0; i < newAlarms.Length; i++)
         {
+            string alarm = newAlarms[i];
+            string reading = i < newAlarmReadings.Length ? newAlarmReadings[i] : string.Empty;
+
+            // A reading going back to normal is its own message, so the dashboard
+            // records it as the alarm being resolved, not as a new alarm.
+            if (SeverityOf(alarm) == "Cleared")
+            {
+                _messageBus.Publish(new AlarmClearedMessage(
+                    telemetry.DeviceId,
+                    telemetry.DeviceName,
+                    reading,
+                    alarm,
+                    DateTime.Now,
+                    $"{telemetry.DeviceId}:{reading}"));
+                continue;
+            }
+
             _messageBus.Publish(new AlarmRaisedMessage
             {
                 DeviceId = telemetry.DeviceId,
@@ -297,6 +340,27 @@ internal sealed class ForgeBusAdapter : IDeviceModule
                 Timestamp = DateTime.Now
             });
         }
+    }
+
+    // Iron deliveries from the Chamber arrive on the bus. Each delivery is only
+    // counted once, even if the same message is seen twice.
+    private void HandleIronDelivery(InventoryDeliveryCompletedMessage delivery)
+    {
+        if (delivery.SourceDeviceId != "CHAMBER-001" ||
+            delivery.DeliveryId == Guid.Empty)
+        {
+            return;
+        }
+
+        lock (_sync)
+        {
+            if (!_deliveriesReceived.Add(delivery.DeliveryId))
+            {
+                return;
+            }
+        }
+
+        RunCommand(forge => forge.ReceiveIron(delivery.Quantity));
     }
 
     // ForgeAlarms entries look like "<time>: CRITICAL: ...", "<time>: WARNING: ..."

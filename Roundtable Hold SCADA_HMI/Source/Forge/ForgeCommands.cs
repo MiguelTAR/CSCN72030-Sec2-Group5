@@ -42,6 +42,20 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
                 return "Cannot start: temperature is too high.";
             }
 
+            // Safety check: don't start if there's dangerous smoke in the forge.
+            if (Smoke_level >= Config.Smoke_critical)
+            {
+                // Refuse and explain why.
+                return "Cannot start: smoke level is too high.";
+            }
+
+            // Can't make anything without iron.
+            if (Iron_units <= 0)
+            {
+                // Refuse and explain why.
+                return "Cannot start: no iron in stock.";
+            }
+
             // All checks passed, so switch production on.
             Production_status = "active";
 
@@ -256,6 +270,35 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             }
 
             return $"Health limits set: Warning at {warning}%, Critical at {critical}%.";
+        }
+
+        // Command: adds a delivery of iron to the stock.
+        // "units" is how many units arrived (one unit = Config.Iron_unit_weight_kg kg).
+        public string ReceiveIron(int units)
+        {
+            // A delivery must actually bring something.
+            if (units <= 0)
+            {
+                return "Invalid delivery: must be at least 1 unit of iron.";
+            }
+
+            // Keep deliveries realistic so one typo can't add a mountain of iron.
+            if (units > 1000)
+            {
+                return "Invalid delivery: at most 1000 units at a time.";
+            }
+
+            // Safe: add it to the stock.
+            Iron_units = Iron_units + units;
+
+            // Re-check, so a low-stock warning clears straight away.
+            // Skip it while Offline: no data has been read yet, so the readings are just zeros.
+            if (Status != DeviceStatus.Offline)
+            {
+                CheckStatus();
+            }
+
+            return $"Iron received: {units} units. Stock is now {Iron_units} units ({Iron_weight_kg} kg).";
         }
 
     }

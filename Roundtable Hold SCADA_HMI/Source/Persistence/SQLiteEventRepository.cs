@@ -77,6 +77,20 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Persistence
                 alarm.Description ?? string.Empty));
         }
 
+        public bool QueueAlarmCleared(AlarmClearedMessage alarm)
+        {
+            ArgumentNullException.ThrowIfNull(alarm);
+            return QueueEvent(new PersistedEvent(
+                PersistedEventType.Alarm,
+                alarm.Timestamp,
+                alarm.DeviceId ?? string.Empty,
+                alarm.DeviceName ?? string.Empty,
+                "Cleared",
+                string.IsNullOrWhiteSpace(alarm.AlarmName)
+                    ? alarm.Description ?? string.Empty
+                    : $"{alarm.AlarmName}: {alarm.Description}"));
+        }
+
         public bool QueueCommand(DeviceCommandMessage command)
         {
             ArgumentNullException.ThrowIfNull(command);

@@ -1015,6 +1015,8 @@ namespace Roundtable_Hold_SCADA_HMI
             _subscriptions.Add(
                 _messageBus.Subscribe<AlarmRaisedMessage>(HandleAlarmRaised));
             _subscriptions.Add(
+                _messageBus.Subscribe<AlarmClearedMessage>(HandleAlarmCleared));
+            _subscriptions.Add(
                 _messageBus.Subscribe<DeviceCommandMessage>(HandleDeviceCommand));
             _subscriptions.Add(
                 _messageBus.Subscribe<CommandResultMessage>(HandleCommandResult));
@@ -1064,6 +1066,15 @@ namespace Roundtable_Hold_SCADA_HMI
             AddRecentTimestamp(_recentMessageTimes);
             AddRecentTimestamp(_recentAlarmTimes);
             _eventRepository.QueueAlarm(message);
+        }
+
+        private void HandleAlarmCleared(AlarmClearedMessage message)
+        {
+            Interlocked.Increment(ref _messagesProcessed);
+            Interlocked.Increment(ref _alarmMessagesReceived);
+            AddRecentTimestamp(_recentMessageTimes);
+            AddRecentTimestamp(_recentAlarmTimes);
+            _eventRepository.QueueAlarmCleared(message);
         }
 
         private void HandleDeviceCommand(DeviceCommandMessage message)
@@ -1232,6 +1243,22 @@ namespace Roundtable_Hold_SCADA_HMI
             AddLimitControls("Temp °C", "SetTemperatureLimits", 800, 850);
             AddLimitControls("Fuel %", "SetFuelLimits", 50, 30);
             AddLimitControls("Health %", "SetHealthLimits", 70, 50);
+
+            // Add iron by hand (Chamber deliveries also add it automatically).
+            NumericUpDown ironUnits = new()
+            {
+                Minimum = -10,
+                Maximum = 2000,
+                Value = 10,
+                Width = 64,
+                Margin = new Padding(0, 4, 6, 0)
+            };
+            limits.Controls.Add(ironUnits);
+            limits.Controls.Add(MakeButton(
+                "Add Iron (units)",
+                () => SendForgeCommand(
+                    "AddIron",
+                    ((int)ironUnits.Value).ToString(CultureInfo.InvariantCulture))));
 
             _forgeCommandResultLabel = new Label
             {

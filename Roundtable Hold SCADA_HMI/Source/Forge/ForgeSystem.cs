@@ -38,6 +38,18 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         public string Fuel_level_status = "Normal";
         public string Equipment_health_status = "Normal";
 
+        // Smoke in the forge, in ppm, read from the CSV's 5th column.
+        public int Smoke_level;
+        public string Smoke_status = "Normal";
+
+        // Iron the forge has in stock, in units. One unit is used for every
+        // row the forge is running, and deliveries add more.
+        public int Iron_units;
+        public string Iron_status = "Normal";
+
+        // The iron stock as a weight, which is what the low-stock limit uses.
+        public int Iron_weight_kg => Iron_units * Config.Iron_unit_weight_kg;
+
         int Current_row = 1;
 
         // True while the forge is reading data, false when stopped.
@@ -86,6 +98,9 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             Current_row = 1;
             Bad_rows_reported.Clear();
 
+            // Start with a full iron stock.
+            Iron_units = Config.Starting_iron_units;
+
             // If the file is missing or can't be opened, don't crash the whole app.
             // Leave the forge Offline with no data; ReadNextRow reports the problem.
             try
@@ -128,7 +143,7 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
                 DeviceName = DeviceName,
                 Status = Status,
                 // One line of readings for the dashboard to display.
-                Summary = $"Temp: {Temperature}C{Target_text} | Fuel: {Fuel_level}% | Health: {Equipment_health}% | Production: {Production_status}{Error_text}",
+                Summary = $"Temp: {Temperature}C{Target_text} | Fuel: {Fuel_level}% | Health: {Equipment_health}% | Production: {Production_status} | Smoke: {Smoke_level} ppm | Iron: {Iron_weight_kg} kg{Error_text}",
                 Timestamp = DateTime.Now
             };
         }
@@ -182,13 +197,14 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             // a reading is outside what is physically possible,
             // or the production word isn't one the forge knows.
             string Problem = "";
-            if (Row_values.Length < 4)
+            if (Row_values.Length < 5)
             {
                 Problem = "not enough values";
             }
             else if (!int.TryParse(Row_values[0], out int Temperature_check)
                 || !int.TryParse(Row_values[1], out int Fuel_check)
-                || !int.TryParse(Row_values[2], out int Health_check))
+                || !int.TryParse(Row_values[2], out int Health_check)
+                || !int.TryParse(Row_values[4], out int Smoke_check))
             {
                 Problem = "a reading is not a whole number";
             }
@@ -203,6 +219,10 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             else if (Health_check < 0 || Health_check > 100)
             {
                 Problem = $"equipment health {Health_check}% is outside 0-100%";
+            }
+            else if (Smoke_check < 0 || Smoke_check > 1000)
+            {
+                Problem = $"smoke {Smoke_check} ppm is outside 0-1000 ppm";
             }
             else if (!Valid_production_words.Contains(Row_values[3].Trim()))
             {
@@ -230,6 +250,7 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             int New_temperature = int.Parse(Row_values[0]);
             int New_fuel_level = int.Parse(Row_values[1]);
             int New_equipment_health = int.Parse(Row_values[2]);
+            int New_smoke_level = int.Parse(Row_values[4]);
             Data_error = "";
 
             // If the CSV was reported as empty/missing before, it's fine now.
@@ -239,6 +260,7 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             Temperature = New_temperature;
             Fuel_level = New_fuel_level;
             Equipment_health = New_equipment_health;
+            Smoke_level = New_smoke_level;
 
             // In auto mode, follow the CSV's production word.
             // Once a worker presses a button (manual mode), ignore the CSV for production.
@@ -259,6 +281,13 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 
             }
 
+            // While the forge is running it uses one unit of iron per row.
+            // It can't go below zero: an empty stock just stays empty.
+            if (Production_status == "active" && Iron_units > 0)
+            {
+                Iron_units--;
+            }
+
             CheckStatus();
         }
 
@@ -269,6 +298,8 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             string Old_temperature_status = Temperature_status;
             string Old_fuel_level_status = Fuel_level_status;
             string Old_equipment_health_status = Equipment_health_status;
+            string Old_smoke_status = Smoke_status;
+            string Old_iron_status = Iron_status;
 
             if (Temperature >= Config.Temp_critical)
             {
@@ -310,22 +341,50 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
             else { Equipment_health_status = "Normal"; }
 
 
+            // For smoke, HIGH is dangerous (like temperature).
+            if (Smoke_level >= Config.Smoke_critical)
+            {
+                Smoke_status = "Critical";
+            }
+
+            else if (Smoke_level > Config.Smoke_warning)
+            {
+                Smoke_status = "Warning";
+            }
+
+            else { Smoke_status = "Normal"; }
+
+
+            // Iron can only be low (Warning), never Critical:
+            // running out stops nothing dangerous, it just needs a delivery.
+            if (Iron_weight_kg < Config.Iron_low_stock_kg)
+            {
+                Iron_status = "Warning";
+            }
+
+            else { Iron_status = "Normal"; }
+
+
             // Raise or clear alarms, but only for readings whose label has CHANGED.
             // If a reading stays Critical (or Warning) row after row, the alarm was already recorded.
             UpdateAlarm("Temperature", Old_temperature_status, Temperature_status, $"{Temperature}C");
             UpdateAlarm("Fuel", Old_fuel_level_status, Fuel_level_status, $"{Fuel_level}%");
             UpdateAlarm("Equipment health", Old_equipment_health_status, Equipment_health_status, $"{Equipment_health}%");
+            UpdateAlarm("Smoke", Old_smoke_status, Smoke_status, $"{Smoke_level} ppm");
+            UpdateAlarm("Iron stock", Old_iron_status, Iron_status, $"{Iron_weight_kg} kg");
 
 
 
             // Work out the overall forge condition.
             // The worst label wins: one Critical makes the whole forge Critical.
-            if (Temperature_status == "Critical" || Fuel_level_status == "Critical" || Equipment_health_status == "Critical")
+            if (Temperature_status == "Critical" || Fuel_level_status == "Critical" || Equipment_health_status == "Critical"
+                || Smoke_status == "Critical")
             {
                 Status = DeviceStatus.Critical;
             }
             // If nothing is Critical but something is Warning, the forge is Warning.
-            else if (Temperature_status == "Warning" || Fuel_level_status == "Warning" || Equipment_health_status == "Warning")
+            else if (Temperature_status == "Warning" || Fuel_level_status == "Warning" || Equipment_health_status == "Warning"
+                || Smoke_status == "Warning" || Iron_status == "Warning")
             {
                 Status = DeviceStatus.Warning;
             }
@@ -339,7 +398,7 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         }
 
         // Raises or clears the alarm for one reading when its label changes.
-        // "reading" is the name (Temperature, Fuel, Equipment health),
+        // "reading" is the name (Temperature, Fuel, Equipment health, Smoke, Iron stock),
         // "value_text" is the reading with its unit, such as "803C" or "45%".
         void UpdateAlarm(string reading, string old_status, string new_status, string value_text)
         {

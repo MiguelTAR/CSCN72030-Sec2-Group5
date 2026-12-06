@@ -7,7 +7,7 @@ namespace RoundtableHold.Tests;
 // or empty file doesn't crash the forge.
 public sealed class ForgeCsvTests : IDisposable
 {
-    private const string Header = "temperature,fuel_level,equipment_health,production_status";
+    private const string Header = "temperature,fuel_level,equipment_health,production_status,smoke_ppm";
     private readonly string _directory = Path.Combine(
         Path.GetTempPath(),
         "RoundtableHold.Tests",
@@ -38,16 +38,19 @@ public sealed class ForgeCsvTests : IDisposable
 
     [Theory]
     [InlineData("700,99", "not enough values")]
-    [InlineData("abc,99,100,active", "a reading is not a whole number")]
-    [InlineData("700,99,100,banana", "unknown production status \"banana\"")]
-    [InlineData("700,150,100,active", "fuel 150% is outside 0-100%")]
-    [InlineData("700,-5,100,active", "fuel -5% is outside 0-100%")]
-    [InlineData("700,99,101,active", "equipment health 101% is outside 0-100%")]
-    [InlineData("-20,99,100,active", "temperature -20C is outside 0-1500C")]
-    [InlineData("9000,99,100,active", "temperature 9000C is outside 0-1500C")]
+    [InlineData("abc,99,100,active,20", "a reading is not a whole number")]
+    [InlineData("700,99,100,banana,20", "unknown production status \"banana\"")]
+    [InlineData("700,150,100,active,20", "fuel 150% is outside 0-100%")]
+    [InlineData("700,-5,100,active,20", "fuel -5% is outside 0-100%")]
+    [InlineData("700,99,101,active,20", "equipment health 101% is outside 0-100%")]
+    [InlineData("-20,99,100,active,20", "temperature -20C is outside 0-1500C")]
+    [InlineData("700,99,100,active,abc", "a reading is not a whole number")]
+    [InlineData("700,99,100,active,1200", "smoke 1200 ppm is outside 0-1000 ppm")]
+    [InlineData("700,99,100,active", "not enough values")]
+    [InlineData("9000,99,100,active,20", "temperature 9000C is outside 0-1500C")]
     public void BadRowIsSkippedAndReported(string badRow, string expectedProblem)
     {
-        ForgeSystem forge = ForgeWithRows("700,99,100,active", badRow);
+        ForgeSystem forge = ForgeWithRows("700,99,100,active,20", badRow);
 
         forge.ReadNextRow();
         forge.ReadNextRow();
@@ -67,7 +70,7 @@ public sealed class ForgeCsvTests : IDisposable
     [Fact]
     public void BadRowIsOnlyReportedOnceAsTheCsvLoops()
     {
-        ForgeSystem forge = ForgeWithRows("700,99,100,active", "700,99,100,banana");
+        ForgeSystem forge = ForgeWithRows("700,99,100,active,20", "700,99,100,banana,20");
 
         for (int read = 0; read < 6; read++)
         {
@@ -80,7 +83,7 @@ public sealed class ForgeCsvTests : IDisposable
     [Fact]
     public void GoodRowAfterBadRowClearsTheErrorText()
     {
-        ForgeSystem forge = ForgeWithRows("700,99,100,banana", "720,98,100,active");
+        ForgeSystem forge = ForgeWithRows("700,99,100,banana,20", "720,98,100,active,20");
 
         forge.ReadNextRow();
         Assert.NotEqual("", forge.Data_error);
@@ -95,7 +98,7 @@ public sealed class ForgeCsvTests : IDisposable
     [Fact]
     public void ProductionWordWithSpacesIsAccepted()
     {
-        ForgeSystem forge = ForgeWithRows("700,99,100, paused ");
+        ForgeSystem forge = ForgeWithRows("700,99,100, paused ,20");
 
         forge.ReadNextRow();
 
@@ -148,7 +151,7 @@ public sealed class ForgeCsvTests : IDisposable
     [Fact]
     public void BadRowAlarmIsSentToTheDashboardAsAWarning()
     {
-        ForgeSystem forge = ForgeWithRows("700,99,100,banana");
+        ForgeSystem forge = ForgeWithRows("700,99,100,banana,20");
 
         forge.ReadNextRow();
 

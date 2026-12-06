@@ -168,7 +168,9 @@ public sealed class ForgeBusAdapterTests
         RoundTableMessageBus bus = new();
         ForgeBusAdapter adapter = new(bus);
         List<AlarmRaisedMessage> alarms = new();
+        List<AlarmClearedMessage> cleared = new();
         using IDisposable subscription = bus.Subscribe<AlarmRaisedMessage>(alarms.Add);
+        using IDisposable clearedSubscription = bus.Subscribe<AlarmClearedMessage>(cleared.Add);
 
         SetReadings(adapter, 803, 99, 100);
         SetReadings(adapter, 860, 99, 100);
@@ -185,13 +187,83 @@ public sealed class ForgeBusAdapterTests
             {
                 Assert.Equal("Critical", alarm.Severity);
                 Assert.Contains("CRITICAL: Temperature at 860C", alarm.Description);
-            },
-            alarm =>
-            {
-                Assert.Equal("Cleared", alarm.Severity);
-                Assert.Contains("CLEARED: Temperature back to normal at 700C", alarm.Description);
             });
         Assert.All(alarms, alarm => Assert.Equal(ForgeId, alarm.DeviceId));
+
+        // Going back to normal is a separate "alarm cleared" message, not another raised alarm.
+        AlarmClearedMessage clear = Assert.Single(cleared);
+        Assert.Equal(ForgeId, clear.DeviceId);
+        Assert.Equal("Temperature", clear.AlarmName);
+        Assert.Equal("FORGE-001:Temperature", clear.AlarmId);
+        Assert.Contains("CLEARED: Temperature back to normal at 700C", clear.Description);
+    }
+
+    [Fact]
+    public void SmokeAlarmIsRaisedAndClearedOnTheBus()
+    {
+        RoundTableMessageBus bus = new();
+        ForgeBusAdapter adapter = new(bus);
+        List<AlarmRaisedMessage> alarms = new();
+        List<AlarmClearedMessage> cleared = new();
+        using IDisposable subscription = bus.Subscribe<AlarmRaisedMessage>(alarms.Add);
+        using IDisposable clearedSubscription = bus.Subscribe<AlarmClearedMessage>(cleared.Add);
+
+        SetSmoke(adapter, 165);
+        SetSmoke(adapter, 20);
+
+        AlarmRaisedMessage raised = Assert.Single(alarms);
+        Assert.Equal("Critical", raised.Severity);
+        Assert.Contains("CRITICAL: Smoke at 165 ppm", raised.Description);
+        Assert.Equal("Smoke", Assert.Single(cleared).AlarmName);
+    }
+
+    [Fact]
+    public void AddIronCommandValidAndInvalid()
+    {
+        RoundTableMessageBus bus = new();
+        _ = new ForgeBusAdapter(bus);
+
+        CommandResultMessage valid = Send(bus, "AddIron", "4");
+        CommandResultMessage notNumber = Send(bus, "AddIron", "abc");
+        CommandResultMessage zero = Send(bus, "AddIron", "0");
+
+        Assert.True(valid.Success);
+        Assert.Equal("Iron received: 4 units. Stock is now 34 units (850 kg).", valid.ResultMessage);
+        Assert.False(notNumber.Success);
+        Assert.Equal("Invalid delivery: enter a whole number of units.", notNumber.ResultMessage);
+        Assert.False(zero.Success);
+        Assert.Equal("Invalid delivery: must be at least 1 unit of iron.", zero.ResultMessage);
+    }
+
+    [Fact]
+    public void ChamberIronDeliveryIsAddedOnce()
+    {
+        RoundTableMessageBus bus = new();
+        ForgeBusAdapter adapter = new(bus);
+        InventoryDeliveryCompletedMessage delivery = new(Guid.NewGuid(), "CHAMBER-001", 5, DateTime.Now);
+
+        bus.Publish(delivery);
+        bus.Publish(delivery);
+        bus.Publish(new InventoryDeliveryCompletedMessage(Guid.NewGuid(), "LIBRARY-001", 5, DateTime.Now));
+
+        // Started with 30; only the first Chamber delivery counts.
+        Assert.Equal("35", IronUnits(adapter));
+    }
+
+    private static string IronUnits(ForgeBusAdapter adapter) =>
+        adapter.RunCommand(forge => forge.Iron_units.ToString());
+
+    private static void SetSmoke(ForgeBusAdapter adapter, int smoke)
+    {
+        adapter.RunCommand(forge =>
+        {
+            forge.Temperature = 700;
+            forge.Fuel_level = 99;
+            forge.Equipment_health = 100;
+            forge.Smoke_level = smoke;
+            forge.CheckStatus();
+            return string.Empty;
+        });
     }
 
     [Fact]
@@ -245,6 +317,7 @@ public sealed class ForgeBusAdapterTests
 
             // Same wiring as DashboardForm: every alarm, command and result is queued for SQLite.
             using IDisposable alarmAudit = bus.Subscribe<AlarmRaisedMessage>(alarm => repository.QueueAlarm(alarm));
+            using IDisposable clearedAudit = bus.Subscribe<AlarmClearedMessage>(alarm => repository.QueueAlarmCleared(alarm));
             using IDisposable commandAudit = bus.Subscribe<DeviceCommandMessage>(command => repository.QueueCommand(command));
             using IDisposable resultAudit = bus.Subscribe<CommandResultMessage>(result => repository.QueueCommandResult(result));
 

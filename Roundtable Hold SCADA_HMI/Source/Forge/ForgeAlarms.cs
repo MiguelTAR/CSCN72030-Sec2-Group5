@@ -10,6 +10,11 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         // This is the history: entries are never removed from it.
         public List<string> Alarm_list = new List<string>();
 
+        // Which reading each entry in Alarm_list is about ("Temperature", "Smoke", ...),
+        // in the same order. "" when the alarm isn't about one reading.
+        // The dashboard uses this to name the alarm when it clears.
+        public List<string> Alarm_readings = new List<string>();
+
         // The alarms that are still happening right now, one per reading
         // (for example "Temperature" -> "WARNING: Temperature at 803C").
         // An alarm is removed from here when its reading goes back to normal.
@@ -19,9 +24,7 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         // "message" is the text describing what went wrong.
         public void RaiseAlarm(string message)
         {
-            // Stamp the alarm with the current time, then add it to the list.
-            string Alarm_text = $"{DateTime.Now}: {message}";
-            Alarm_list.Add(Alarm_text);
+            AddToHistory("", message);
         }
 
         // Records a new alarm for one reading and marks it as active.
@@ -31,7 +34,7 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         public void RaiseAlarm(string reading, string message)
         {
             Active_alarms[reading] = message;
-            RaiseAlarm(message);
+            AddToHistory(reading, message);
         }
 
         // Clears the active alarm for one reading once it is back to normal,
@@ -41,8 +44,16 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         {
             if (Active_alarms.Remove(reading))
             {
-                RaiseAlarm(message);
+                AddToHistory(reading, message);
             }
+        }
+
+        // Stamps the alarm with the current time, then adds it to the history.
+        void AddToHistory(string reading, string message)
+        {
+            string Alarm_text = $"{DateTime.Now}: {message}";
+            Alarm_list.Add(Alarm_text);
+            Alarm_readings.Add(reading);
         }
     }
 }

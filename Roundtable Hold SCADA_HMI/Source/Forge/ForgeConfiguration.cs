@@ -27,6 +27,23 @@ namespace Roundtable_Hold_SCADA_HMI.Source.Forge
         // Health at or below this is Critical.
         public int Health_critical = 50;
 
+        // --- Smoke limits (same numbers as the other rooms) ---
+        // Smoke above this is a Warning (80 itself is still Normal).
+        public int Smoke_warning = 80;
+
+        // Smoke at or above this is Critical.
+        public int Smoke_critical = 150;
+
+        // --- Iron stock ---
+        // How many units of iron the forge starts with.
+        public int Starting_iron_units = 30;
+
+        // How heavy one unit of iron is.
+        public int Iron_unit_weight_kg = 25;
+
+        // Iron below this weight is a Warning (low stock).
+        public int Iron_low_stock_kg = 100;
+
     }
 
 }
