@@ -1,29 +1,54 @@
-namespace GideonLibrary;
+using Roundtable_Hold_SCADA_HMI.Source.Models;
 
-public enum LibraryStatus { Normal, Warning, Critical, Offline }
+namespace Roundtable_Hold_SCADA_HMI.Source.Library;
+
 public enum ResearchActivity { Active, Delayed, Completed, Suspended }
 public enum BackupCondition { Successful, Failed, Outdated, None }
 
-public record MonitorReading(string DeviceId, string Name, string Value, string Unit,
-    LibraryStatus Status, string? Reason, DateTime TimestampUtc);
-
-// Keep the alarm's source and severity so the dashboard can label it correctly.
-public record LibraryAlarm(string DeviceId, LibraryStatus Severity, string Message,
+public sealed record MonitorReading(
+    string DeviceId,
+    string Name,
+    string Value,
+    string Unit,
+    DeviceStatus Status,
+    string? Reason,
     DateTime TimestampUtc);
 
-public record LibrarySnapshot(DateTime? DataAsOfUtc, bool IsStale, LibraryStatus Status,
-    IReadOnlyList<MonitorReading> Readings, IReadOnlyList<string> Alarms)
+public sealed record LibraryAlarm(
+    string DeviceId,
+    DeviceStatus Severity,
+    string Message,
+    DateTime TimestampUtc);
+
+public sealed record LibrarySnapshot(
+    DateTime? DataAsOfUtc,
+    bool IsStale,
+    DeviceStatus Status,
+    IReadOnlyList<MonitorReading> Readings,
+    IReadOnlyList<string> Alarms)
 {
-    public IReadOnlyList<LibraryAlarm> AlarmDetails { get; init; } = Array.Empty<LibraryAlarm>();
+    public IReadOnlyList<LibraryAlarm> AlarmDetails { get; init; } =
+        Array.Empty<LibraryAlarm>();
+    public int SmokeLevelPpm { get; init; }
 }
 
-// INIT gives starting values. UPDATE gives changes to the numbers.
-public record LibraryFrame(int RecordValue, int CorruptedValue, decimal CapacityValue,
-    decimal IntegrityValue, ResearchActivity ResearchStatus, BackupCondition BackupStatus,
-    bool SourceAvailable);
+public sealed record LibraryFrame(
+    int RecordValue,
+    int CorruptedValue,
+    decimal CapacityValue,
+    decimal IntegrityValue,
+    ResearchActivity ResearchStatus,
+    BackupCondition BackupStatus,
+    bool SourceAvailable,
+    int SmokeLevelPpm = 0);
 
-public record LibraryState(int RecordCount, int CorruptedCount, decimal CapacityPercent,
-    decimal IntegrityPercent, ResearchActivity ResearchStatus, BackupCondition BackupStatus);
+public sealed record LibraryState(
+    int RecordCount,
+    int CorruptedCount,
+    decimal CapacityPercent,
+    decimal IntegrityPercent,
+    ResearchActivity ResearchStatus,
+    BackupCondition BackupStatus);
 
 public interface ILibraryMonitor
 {

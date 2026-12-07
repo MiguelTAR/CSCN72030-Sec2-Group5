@@ -1,10 +1,18 @@
-namespace GideonLibrary.Monitors;
+using Roundtable_Hold_SCADA_HMI.Source.Models;
 
-public class RecordCounter : ILibraryMonitor
+namespace Roundtable_Hold_SCADA_HMI.Source.Library.Monitors;
+
+public sealed class RecordCounter : ILibraryMonitor
 {
     public string DeviceId => "LIB-M02";
 
     public MonitorReading ReadSample(LibraryState state, DateTime timestampUtc) =>
-        new(DeviceId, "Archive records", state.RecordCount.ToString(), "records",
-            LibraryStatus.Normal, null, timestampUtc);
+        new(
+            DeviceId,
+            "Archive records",
+            state.RecordCount.ToString(),
+            "records",
+            DeviceStatus.Normal,
+            null,
+            timestampUtc);
 }

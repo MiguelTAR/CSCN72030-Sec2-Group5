@@ -1,14 +1,53 @@
 <Project Sdk="Microsoft.NET.Sdk">
+
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <UseWindowsForms>true</UseWindowsForms>
+	<UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>Roundtable_Hold_SCADA_HMI</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
   <ItemGroup>
-    <None Update="Data\LibraryData.csv" CopyToOutputDirectory="PreserveNewest" />
+    <None Remove="Source\GrandHall\GrandHallData.csv" />
+    <None Remove="Data\LibraryData.csv" />
+    <Compile Remove="Source\Library\LibraryDashboardController.cs" />
+    <Compile Remove="Source\Library\LibraryDashboardView.cs" />
+    <None Remove="Source\Forge\ForgeData.csv" />
+    <None Remove="Source\Chamber\ChamberData.csv" />
+    <None Remove="Assets\ErdtreeSidebar.png" />
+    <None Remove="Assets\EldenRingOverviewBackground.png" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Source\GrandHall\GrandHallData.csv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Data\LibraryData.csv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Source\Forge\ForgeData.csv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Source\Chamber\ChamberData.csv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Assets\ErdtreeSidebar.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Assets\EldenRingOverviewBackground.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
+    <PackageReference Include="WinForms.DataVisualization" Version="1.10.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Folder Include="Data\Exported Files\" />
+  </ItemGroup>
+
 </Project>

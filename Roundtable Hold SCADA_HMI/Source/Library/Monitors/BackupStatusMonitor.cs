@@ -1,18 +1,30 @@
-namespace GideonLibrary.Monitors;
+using Roundtable_Hold_SCADA_HMI.Source.Models;
 
-public class BackupStatusMonitor : ILibraryMonitor
+namespace Roundtable_Hold_SCADA_HMI.Source.Library.Monitors;
+
+public sealed class BackupStatusMonitor : ILibraryMonitor
 {
     public string DeviceId => "LIB-M05";
 
     public MonitorReading ReadSample(LibraryState state, DateTime timestampUtc)
     {
-        var status = state.BackupStatus switch
+        DeviceStatus status = state.BackupStatus switch
         {
-            BackupCondition.Failed => LibraryStatus.Critical,
-            BackupCondition.Outdated or BackupCondition.None => LibraryStatus.Warning,
-            _ => LibraryStatus.Normal
+            BackupCondition.Failed => DeviceStatus.Critical,
+            BackupCondition.Outdated or BackupCondition.None => DeviceStatus.Warning,
+            _ => DeviceStatus.Normal
         };
-        return new(DeviceId, "Backup status", state.BackupStatus.ToString(), "state", status,
-            status == LibraryStatus.Normal ? null : $"Backup status: {state.BackupStatus}", timestampUtc);
+        string? reason = status == DeviceStatus.Normal
+            ? null
+            : $"Backup status: {state.BackupStatus}";
+
+        return new(
+            DeviceId,
+            "Backup status",
+            state.BackupStatus.ToString(),
+            "state",
+            status,
+            reason,
+            timestampUtc);
     }
 }

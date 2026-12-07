@@ -1,14 +1,27 @@
-namespace GideonLibrary.Monitors;
+using Roundtable_Hold_SCADA_HMI.Source.Models;
 
-public class ResearchStatusMonitor : ILibraryMonitor
+namespace Roundtable_Hold_SCADA_HMI.Source.Library.Monitors;
+
+public sealed class ResearchStatusMonitor : ILibraryMonitor
 {
     public string DeviceId => "LIB-M06";
 
     public MonitorReading ReadSample(LibraryState state, DateTime timestampUtc)
     {
-        var status = state.ResearchStatus is ResearchActivity.Delayed or ResearchActivity.Suspended
-            ? LibraryStatus.Warning : LibraryStatus.Normal;
-        return new(DeviceId, "Research activity", state.ResearchStatus.ToString(), "state", status,
-            status == LibraryStatus.Normal ? null : $"Research is {state.ResearchStatus}", timestampUtc);
+        DeviceStatus status = state.ResearchStatus is ResearchActivity.Delayed or ResearchActivity.Suspended
+            ? DeviceStatus.Warning
+            : DeviceStatus.Normal;
+        string? reason = status == DeviceStatus.Normal
+            ? null
+            : $"Research is {state.ResearchStatus}";
+
+        return new(
+            DeviceId,
+            "Research activity",
+            state.ResearchStatus.ToString(),
+            "state",
+            status,
+            reason,
+            timestampUtc);
     }
 }

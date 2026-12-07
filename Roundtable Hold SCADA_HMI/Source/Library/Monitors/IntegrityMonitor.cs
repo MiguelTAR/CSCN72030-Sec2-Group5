@@ -1,17 +1,31 @@
 using System.Globalization;
+using Roundtable_Hold_SCADA_HMI.Source.Models;
 
-namespace GideonLibrary.Monitors;
+namespace Roundtable_Hold_SCADA_HMI.Source.Library.Monitors;
 
-public class IntegrityMonitor : ILibraryMonitor
+public sealed class IntegrityMonitor : ILibraryMonitor
 {
     public string DeviceId => "LIB-M03";
 
     public MonitorReading ReadSample(LibraryState state, DateTime timestampUtc)
     {
-        var value = state.IntegrityPercent;
-        var status = value < 70 ? LibraryStatus.Critical
-            : value < 90 ? LibraryStatus.Warning : LibraryStatus.Normal;
-        var reason = status == LibraryStatus.Normal ? null : $"Knowledge integrity is {value}%";
-        return new(DeviceId, "Knowledge integrity", value.ToString("0.##", CultureInfo.InvariantCulture), "%", status, reason, timestampUtc);
+        decimal value = state.IntegrityPercent;
+        DeviceStatus status = value < 70
+            ? DeviceStatus.Critical
+            : value < 90
+                ? DeviceStatus.Warning
+                : DeviceStatus.Normal;
+        string? reason = status == DeviceStatus.Normal
+            ? null
+            : $"Knowledge integrity is {value}%";
+
+        return new(
+            DeviceId,
+            "Knowledge integrity",
+            value.ToString("0.##", CultureInfo.InvariantCulture),
+            "%",
+            status,
+            reason,
+            timestampUtc);
     }
 }
