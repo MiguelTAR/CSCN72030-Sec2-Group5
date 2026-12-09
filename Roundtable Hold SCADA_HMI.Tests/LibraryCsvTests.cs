@@ -22,4 +22,13 @@ public sealed class LibraryCsvTests : IDisposable
         Assert.Null(frame);
         Assert.Contains("statuses", error);
     }
+
+    [Fact]
+    public void WrongRowTypeNamesTheExpectedRow()
+    {
+        File.WriteAllLines(path, [Header, Update, Update]);
+        var source = new LibraryCsvSource(path);
+        Assert.False(source.TryReadNext(out _, out _, out string error));
+        Assert.Equal("Expected INIT, found 'UPDATE'.", error);
+    }
 }

@@ -83,9 +83,15 @@ public sealed class LibraryCsvSource
         error = string.Empty;
         string[] values = line.Split(',');
 
-        if (values.Length != 9 || values[0].Trim() != rowType)
+        if (values.Length != 9)
         {
             error = $"Invalid {rowType} row: expected 9 columns.";
+            return false;
+        }
+
+        if (values[0].Trim() != rowType)
+        {
+            error = $"Expected {rowType}, found '{values[0].Trim()}'.";
             return false;
         }
 
