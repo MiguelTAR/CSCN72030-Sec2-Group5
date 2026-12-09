@@ -31,4 +31,24 @@ public sealed class LibraryMonitorTests
         var reading = new IntegrityMonitor().ReadSample(state, DateTime.UtcNow);
         Assert.Equal(expected, reading.Status);
     }
+
+    [Theory]
+    [InlineData(0, DeviceStatus.Normal)]
+    [InlineData(1, DeviceStatus.Warning)]
+    [InlineData(4, DeviceStatus.Warning)]
+    [InlineData(5, DeviceStatus.Critical)]
+    public void CorruptionReportsExpectedStatus(int corrupted, DeviceStatus expected)
+    {
+        var state = Healthy with { CorruptedCount = corrupted };
+        var reading = new CorruptionDetector().ReadSample(state, DateTime.UtcNow);
+        Assert.Equal(expected, reading.Status);
+    }
+
+    [Fact]
+    public void EmptyArchiveHasNoCorruptionWarning()
+    {
+        var reading = new CorruptionDetector().ReadSample(Healthy with { RecordCount = 0 }, DateTime.UtcNow);
+        Assert.Equal(DeviceStatus.Normal, reading.Status);
+        Assert.Null(reading.Reason);
+    }
 }
