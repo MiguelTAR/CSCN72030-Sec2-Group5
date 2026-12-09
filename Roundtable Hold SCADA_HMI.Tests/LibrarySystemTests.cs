@@ -92,4 +92,18 @@ public sealed class LibrarySystemTests : IDisposable
         library.Tick();
         Assert.Equal("LIB-M01|Warning", Assert.Single(cleared).AlarmId);
     }
+
+    [Fact]
+    public void OfflineMonitorValuesKeepTheirLastReadingAndShowOffline()
+    {
+        var library = Start(LibraryCsvTests.Initial, "UPDATE,0,0,0,0,Active,Successful,false,20");
+        library.Tick();
+        var telemetry = library.GetTelemetry();
+        foreach (var reading in library.Current.Readings)
+        {
+            var metric = telemetry.Metrics.Single(m => m.Name == reading.Name);
+            Assert.Equal(reading.Value, metric.Value);
+            Assert.Equal(DeviceStatus.Offline, metric.Status);
+        }
+    }
 }

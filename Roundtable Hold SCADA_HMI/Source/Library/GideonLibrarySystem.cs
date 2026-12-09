@@ -335,7 +335,7 @@ public sealed class GideonLibrarySystem : IDeviceModule, IDeviceCommandTarget
                         reading.Value,
                         reading.Unit,
                         gauge,
-                        reading.Status);
+                        snapshot.IsStale ? DeviceStatus.Offline : reading.Status);
                 })
                 .Concat(new TelemetryMetric[]
                 {
