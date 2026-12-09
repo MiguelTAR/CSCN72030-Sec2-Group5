@@ -210,6 +210,12 @@ public sealed class GideonLibrarySystem : IDeviceModule, IDeviceCommandTarget
         _messageBus.Publish(
             new TelemetryUpdatedMessage(CreateTelemetry(snapshot)));
 
+        // A stale sample cannot confirm that an active alarm has cleared.
+        if (snapshot.IsStale)
+        {
+            return snapshot;
+        }
+
         LibraryAlarm[] alarms = snapshot.AlarmDetails
             .Where(alarm =>
                 alarm.Severity is DeviceStatus.Warning or DeviceStatus.Critical)

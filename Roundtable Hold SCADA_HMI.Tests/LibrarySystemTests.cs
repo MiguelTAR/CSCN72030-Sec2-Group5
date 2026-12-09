@@ -76,4 +76,20 @@ public sealed class LibrarySystemTests : IDisposable
         foreach (string name in new[] { "Door", "Lighting" })
             Assert.Equal(before.Metrics.Single(m => m.Name == name).Value, after.Metrics.Single(m => m.Name == name).Value);
     }
+
+    [Fact]
+    public void LosingInputDoesNotClearAnActiveArchiveAlarm()
+    {
+        var cleared = new List<AlarmClearedMessage>();
+        using var subscription = bus.Subscribe<AlarmClearedMessage>(cleared.Add);
+        var library = Start(LibraryCsvTests.Initial,
+            "UPDATE,0,0,30,0,Active,Successful,true,20",
+            "UPDATE,0,0,0,0,Active,Successful,false,20",
+            "UPDATE,0,0,-5,0,Active,Successful,true,20");
+        library.Tick();
+        Assert.True(library.Tick().IsStale);
+        Assert.Empty(cleared);
+        library.Tick();
+        Assert.Equal("LIB-M01|Warning", Assert.Single(cleared).AlarmId);
+    }
 }
