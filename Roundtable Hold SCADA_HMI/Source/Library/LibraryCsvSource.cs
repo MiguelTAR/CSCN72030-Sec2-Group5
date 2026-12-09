@@ -94,8 +94,10 @@ public sealed class LibraryCsvSource
             !decimal.TryParse(values[3], NumberStyles.Number, CultureInfo.InvariantCulture, out decimal capacity) ||
             !decimal.TryParse(values[4], NumberStyles.Number, CultureInfo.InvariantCulture, out decimal integrity) ||
             !Enum.TryParse(values[5].Trim(), out ResearchActivity research) ||
+            !Enum.IsDefined(research) ||
             values[5].Trim() != research.ToString() ||
             !Enum.TryParse(values[6].Trim(), out BackupCondition backup) ||
+            !Enum.IsDefined(backup) ||
             values[6].Trim() != backup.ToString() ||
             !bool.TryParse(values[7], out bool available) ||
             !int.TryParse(values[8], NumberStyles.Integer, CultureInfo.InvariantCulture, out int smokePpm) ||
