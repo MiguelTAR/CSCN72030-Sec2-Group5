@@ -19,4 +19,16 @@ public sealed class LibraryMonitorTests
         var reading = new ArchiveCapacityMonitor().ReadSample(state, DateTime.UtcNow);
         Assert.Equal(expected, reading.Status);
     }
+
+    [Theory]
+    [InlineData(69, DeviceStatus.Critical)]
+    [InlineData(70, DeviceStatus.Warning)]
+    [InlineData(89, DeviceStatus.Warning)]
+    [InlineData(90, DeviceStatus.Normal)]
+    public void IntegrityReportsExpectedStatus(int integrity, DeviceStatus expected)
+    {
+        var state = Healthy with { IntegrityPercent = integrity };
+        var reading = new IntegrityMonitor().ReadSample(state, DateTime.UtcNow);
+        Assert.Equal(expected, reading.Status);
+    }
 }
