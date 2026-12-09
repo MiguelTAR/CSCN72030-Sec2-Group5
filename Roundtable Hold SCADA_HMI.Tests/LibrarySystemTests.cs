@@ -63,4 +63,17 @@ public sealed class LibrarySystemTests : IDisposable
         Assert.Contains("offline", result.ResultMessage);
         Assert.Equal("Closed", library.GetTelemetry().Metrics.Single(m => m.Name == "Door").Value);
     }
+
+    [Fact]
+    public void UnknownCommandLeavesDoorAndLightingUnchanged()
+    {
+        var library = Start(LibraryCsvTests.Initial, LibraryCsvTests.Update);
+        var before = library.GetTelemetry();
+        var result = library.HandleCommand(new DeviceCommandMessage { TargetDeviceId = library.DeviceId, CommandName = "Unknown action" });
+        Assert.False(result.Success);
+        Assert.Contains("Unknown Library command", result.ResultMessage);
+        var after = library.GetTelemetry();
+        foreach (string name in new[] { "Door", "Lighting" })
+            Assert.Equal(before.Metrics.Single(m => m.Name == name).Value, after.Metrics.Single(m => m.Name == name).Value);
+    }
 }
