@@ -306,6 +306,10 @@ public sealed class GideonLibrarySystem : IDeviceModule, IDeviceCommandTarget
         string integrity = FormatReading("LIB-M03");
         string corrupted = FormatReading("LIB-M04");
 
+        string smokeStatus = snapshot.IsStale ? "Unavailable" : SmokeThresholds.GetStatus(snapshot.SmokeLevelPpm).ToString();
+        string smokeValue = snapshot.IsStale ? "Unavailable" : snapshot.SmokeLevelPpm.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string smokeSummary = snapshot.IsStale ? "Unavailable" : $"{smokeValue} ppm ({smokeStatus})";
+
         return new DeviceTelemetry
         {
             DeviceId = DeviceId,
@@ -315,7 +319,7 @@ public sealed class GideonLibrarySystem : IDeviceModule, IDeviceCommandTarget
                 $"Archive Capacity: {capacity} | " +
                 $"Integrity: {integrity} | " +
                 $"Corrupted Records: {corrupted} | " +
-                $"Smoke: {snapshot.SmokeLevelPpm} ppm ({SmokeThresholds.GetStatus(snapshot.SmokeLevelPpm)}) | " +
+                $"Smoke: {smokeSummary} | " +
                 $"Door: {_roomControls.DoorState} | " +
                 $"Lighting: {(_roomControls.LightingOn ? "On" : "Off")}",
             Metrics = snapshot.Readings
@@ -341,15 +345,15 @@ public sealed class GideonLibrarySystem : IDeviceModule, IDeviceCommandTarget
                 {
                     new(
                         "Smoke level",
-                        snapshot.SmokeLevelPpm.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                        "ppm",
+                        smokeValue,
+                        snapshot.IsStale ? string.Empty : "ppm",
                         null,
                         snapshot.IsStale
                             ? DeviceStatus.Offline
                             : SmokeThresholds.GetStatus(snapshot.SmokeLevelPpm)),
                     new(
                         "Smoke status",
-                        SmokeThresholds.GetStatus(snapshot.SmokeLevelPpm).ToString(),
+                        smokeStatus,
                         string.Empty,
                         null,
                         snapshot.IsStale

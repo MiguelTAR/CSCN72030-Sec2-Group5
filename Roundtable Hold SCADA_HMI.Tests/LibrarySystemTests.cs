@@ -106,4 +106,16 @@ public sealed class LibrarySystemTests : IDisposable
             Assert.Equal(DeviceStatus.Offline, metric.Status);
         }
     }
+
+    [Fact]
+    public void SmokeIsUnavailableUntilThereIsAReading()
+    {
+        var library = new GideonLibrarySystem(bus, path);
+        var telemetry = library.GetTelemetry();
+        Assert.Contains("Smoke: Unavailable", telemetry.Summary);
+        Assert.Equal("Unavailable", telemetry.Metrics.Single(m => m.Name == "Smoke status").Value);
+        var level = telemetry.Metrics.Single(m => m.Name == "Smoke level");
+        Assert.Equal("Unavailable", level.Value);
+        Assert.Equal(string.Empty, level.Unit);
+    }
 }
