@@ -33,4 +33,23 @@ public sealed class LibrarySystemTests : IDisposable
         Assert.False(recovered.IsStale);
         Assert.Equal("101", recovered.Readings.Single(r => r.DeviceId == "LIB-M02").Value);
     }
+
+    [Fact]
+    public void ArchiveWarningIsRaisedOnceAndClearedWhenCapacityDrops()
+    {
+        var raised = new List<AlarmRaisedMessage>();
+        var cleared = new List<AlarmClearedMessage>();
+        using var raises = bus.Subscribe<AlarmRaisedMessage>(raised.Add);
+        using var clears = bus.Subscribe<AlarmClearedMessage>(cleared.Add);
+        var library = Start(LibraryCsvTests.Initial,
+            "UPDATE,0,0,30,0,Active,Successful,true,20",
+            LibraryCsvTests.Update,
+            "UPDATE,0,0,-5,0,Active,Successful,true,20");
+        library.Tick();
+        library.Tick();
+        Assert.Equal("LIB-M01|Warning", Assert.Single(raised).AlarmId);
+        Assert.Empty(cleared);
+        library.Tick();
+        Assert.Equal("LIB-M01|Warning", Assert.Single(cleared).AlarmId);
+    }
 }
