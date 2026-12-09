@@ -52,4 +52,15 @@ public sealed class LibrarySystemTests : IDisposable
         library.Tick();
         Assert.Equal("LIB-M01|Warning", Assert.Single(cleared).AlarmId);
     }
+
+    [Fact]
+    public void OfflineLibraryKeepsDoorClosed()
+    {
+        var library = Start(LibraryCsvTests.Initial, "UPDATE,0,0,0,0,Active,Successful,false,20");
+        library.Tick();
+        var result = library.HandleCommand(new DeviceCommandMessage { TargetDeviceId = library.DeviceId, CommandName = "Open Door" });
+        Assert.False(result.Success);
+        Assert.Contains("offline", result.ResultMessage);
+        Assert.Equal("Closed", library.GetTelemetry().Metrics.Single(m => m.Name == "Door").Value);
+    }
 }
