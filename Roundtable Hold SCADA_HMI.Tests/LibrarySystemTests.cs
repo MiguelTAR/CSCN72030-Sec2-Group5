@@ -118,4 +118,26 @@ public sealed class LibrarySystemTests : IDisposable
         Assert.Equal("Unavailable", level.Value);
         Assert.Equal(string.Empty, level.Unit);
     }
+
+    [Fact]
+    public void DoorCommandsWorkAgainAfterLibraryInputRecovers()
+    {
+        var library = Start(LibraryCsvTests.Initial,
+            "UPDATE,0,0,0,0,Active,Successful,false,20",
+            LibraryCsvTests.Update);
+        var command = new DeviceCommandMessage
+        {
+            TargetDeviceId = library.DeviceId,
+            CommandName = "Open Door"
+        };
+
+        Assert.True(library.Tick().IsStale);
+        Assert.False(library.HandleCommand(command).Success);
+
+        Assert.False(library.Tick().IsStale);
+        var result = library.HandleCommand(command);
+        Assert.True(result.Success);
+        Assert.Equal("Door opened.", result.ResultMessage);
+        Assert.Equal("Open", library.GetTelemetry().Metrics.Single(metric => metric.Name == "Door").Value);
+    }
 }
