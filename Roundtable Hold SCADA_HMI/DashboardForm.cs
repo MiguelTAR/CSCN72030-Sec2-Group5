@@ -22,7 +22,7 @@ namespace Roundtable_Hold_SCADA_HMI
         private const int MaximumTrendSampleCount = 60;
         private const int TrendChartWidth = 390;
         private const int TrendChartHeight = 220;
-        private const int RoomReadingsRefreshIntervalMilliseconds = 20_000;
+        private const int RoomReadingsRefreshIntervalMilliseconds = 35_000;
         private static readonly string[] RoomDeviceIds =
         [
             ForgeDeviceId,
