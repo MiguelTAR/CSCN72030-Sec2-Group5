@@ -1,0 +1,16 @@
+C:\Users\tonny\OneDrive\Desktop\GrandHallSystem2\bin\Debug\net8.0\GrandHallData.csv
+C:\Users\tonny\OneDrive\Desktop\GrandHallSystem2\bin\Debug\net8.0\GrandHallSystem2.exe
+C:\Users\tonny\OneDrive\Desktop\GrandHallSystem2\bin\Debug\net8.0\GrandHallSystem2.deps.json
+C:\Users\tonny\OneDrive\Desktop\GrandHallSystem2\bin\Debug\net8.0\GrandHallSystem2.runtimeconfig.json
+C:\Users\tonny\OneDrive\Desktop\GrandHallSystem2\bin\Debug\net8.0\GrandHallSystem2.dll
+C:\Users\tonny\OneDrive\Desktop\GrandHallSystem2\bin\Debug\net8.0\GrandHallSystem2.pdb
+C:\Users\tonny\OneDrive\Desktop\GrandHallSystem2\obj\Debug\net8.0\GrandHallSystem2.GeneratedMSBuildEditorConfig.editorconfig
+C:\Users\tonny\OneDrive\Desktop\GrandHallSystem2\obj\Debug\net8.0\GrandHallSystem2.AssemblyInfoInputs.cache
+C:\Users\tonny\OneDrive\Desktop\GrandHallSystem2\obj\Debug\net8.0\GrandHallSystem2.AssemblyInfo.cs
+C:\Users\tonny\OneDrive\Desktop\GrandHallSystem2\obj\Debug\net8.0\GrandHallSystem2.csproj.CoreCompileInputs.cache
+C:\Users\tonny\OneDrive\Desktop\GrandHallSystem2\obj\Debug\net8.0\GrandHallSystem2.dll
+C:\Users\tonny\OneDrive\Desktop\GrandHallSystem2\obj\Debug\net8.0\refint\GrandHallSystem2.dll
+C:\Users\tonny\OneDrive\Desktop\GrandHallSystem2\obj\Debug\net8.0\GrandHallSystem2.pdb
+C:\Users\tonny\OneDrive\Desktop\GrandHallSystem2\obj\Debug\net8.0\GrandHallSystem2.genruntimeconfig.cache
+C:\Users\tonny\OneDrive\Desktop\GrandHallSystem2\obj\Debug\net8.0\ref\GrandHallSystem2.dll
+C:\Users\tonny\OneDrive\Desktop\GrandHallSystem2\obj\Debug\net8.0\GrandHal.A15F6BE9.Up2Date

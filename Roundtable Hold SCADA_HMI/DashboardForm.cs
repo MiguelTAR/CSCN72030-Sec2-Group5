@@ -101,7 +101,7 @@ namespace Roundtable_Hold_SCADA_HMI
 
         // Remembers the currently selected navigation button.
         private Button? _selectedNavigationButton;
-
+       
 
         // =========================================================
         // MESSAGE BUS
@@ -168,6 +168,7 @@ namespace Roundtable_Hold_SCADA_HMI
             SQLiteEventRepository eventRepository)
         {
             InitializeComponent();
+           
 
             _messageBus = messageBus ??
                 throw new ArgumentNullException(nameof(messageBus));
@@ -3639,9 +3640,8 @@ namespace Roundtable_Hold_SCADA_HMI
             OpenRoomPage(LibraryDeviceId);
         }
 
-        private void GrandHallButton_Click(
-            object? sender,
-            EventArgs e)
+
+        private void GrandHallButton_Click(object? sender, EventArgs e)
         {
             OpenRoomPage(GrandHallDeviceId);
         }
@@ -3695,6 +3695,7 @@ namespace Roundtable_Hold_SCADA_HMI
                         "The registered room has no detail page.");
             }
         }
+
 
         private void EventHistoryButton_Click(
             object? sender,

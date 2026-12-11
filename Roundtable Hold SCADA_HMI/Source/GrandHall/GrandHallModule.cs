@@ -248,7 +248,11 @@ public sealed class GrandHallModule : IDeviceModule, IDeviceCommandTarget
             {
                 return "Failure: Grand Hall is offline.";
             }
-
+            if (Status == DeviceStatus.Critical &&
+    (command == "Open Door" || command == "Lights Off"))
+{
+    return "Failure: Command blocked during critical conditions.";
+}
             if (_roomControls.TryExecuteCommand(command, out result))
             {
                 UpdateStatus();
