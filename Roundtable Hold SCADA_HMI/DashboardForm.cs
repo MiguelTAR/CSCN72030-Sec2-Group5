@@ -22,6 +22,7 @@ namespace Roundtable_Hold_SCADA_HMI
         private const int MaximumTrendSampleCount = 60;
         private const int TrendChartWidth = 390;
         private const int TrendChartHeight = 220;
+        private const int RoomReadingsRefreshIntervalMilliseconds = 20_000;
         private static readonly string[] RoomDeviceIds =
         [
             ForgeDeviceId,
@@ -123,6 +124,7 @@ namespace Roundtable_Hold_SCADA_HMI
         private long _commandMessagesReceived;
         private System.Windows.Forms.Timer? _diagnosticsTimer;
         private System.Windows.Forms.Timer? _overviewActivityTimer;
+        private System.Windows.Forms.Timer? _roomReadingsRefreshTimer;
         private DateTime _lastDiagnosticsChartSample = DateTime.MinValue;
         private DateTime _lastDiagnosticsDatabaseRefresh = DateTime.MinValue;
         private bool _diagnosticsDatabaseRefreshInProgress;
@@ -1163,7 +1165,7 @@ namespace Roundtable_Hold_SCADA_HMI
             if (_activeRoomPageId == message.Telemetry.DeviceId &&
                 _roomPages.TryGetValue(message.Telemetry.DeviceId, out RoomPageControls? page))
             {
-                UpdateRoomPage(page, message.Telemetry);
+                UpdateRoomPage(page, message.Telemetry, refreshReadings: false);
             }
         }
 
@@ -1322,6 +1324,9 @@ namespace Roundtable_Hold_SCADA_HMI
         {
             _contentPanel.SetArtwork(null);
             _pageBodyPanel.BackColor = _panelColor;
+            _roomReadingsRefreshTimer?.Stop();
+            _roomReadingsRefreshTimer?.Dispose();
+            _roomReadingsRefreshTimer = null;
             _roomPages.Clear();
             _eventHistoryPage = null;
             _diagnosticsPage = null;
@@ -1496,8 +1501,23 @@ namespace Roundtable_Hold_SCADA_HMI
 
             if (_latestTelemetry.TryGetValue(deviceId, out DeviceTelemetry? telemetry))
             {
-                UpdateRoomPage(page, telemetry);
+                UpdateRoomPage(page, telemetry, refreshReadings: true);
             }
+
+            _roomReadingsRefreshTimer = new System.Windows.Forms.Timer
+            {
+                Interval = RoomReadingsRefreshIntervalMilliseconds
+            };
+            _roomReadingsRefreshTimer.Tick += (_, _) =>
+            {
+                if (_activeRoomPageId == deviceId &&
+                    _roomPages.TryGetValue(deviceId, out RoomPageControls? activePage) &&
+                    _latestTelemetry.TryGetValue(deviceId, out DeviceTelemetry? latestTelemetry))
+                {
+                    UpdateRoomReadings(activePage, latestTelemetry);
+                }
+            };
+            _roomReadingsRefreshTimer.Start();
         }
 
         private RoomOperationControls? CreateRoomOperationControls(string deviceId)
@@ -1772,7 +1792,10 @@ namespace Roundtable_Hold_SCADA_HMI
             }
         }
 
-        private void UpdateRoomPage(RoomPageControls page, DeviceTelemetry telemetry)
+        private void UpdateRoomPage(
+            RoomPageControls page,
+            DeviceTelemetry telemetry,
+            bool refreshReadings)
         {
             Color statusColor = GetStatusColor(telemetry.Status);
             page.StatusLabel.Text = $"●  {telemetry.Status.ToString().ToUpperInvariant()}";
@@ -1784,6 +1807,27 @@ namespace Roundtable_Hold_SCADA_HMI
             IReadOnlyList<TelemetryMetric> metrics = GetDisplayMetrics(telemetry);
             UpdateRoomOperationValues(page.Operations, metrics);
             UpdateTrendCharts(page, metrics, telemetry.DeviceId);
+            if (refreshReadings || !page.HasRenderedReadings)
+            {
+                UpdateRoomReadings(page, telemetry, metrics);
+            }
+
+            if (page.Operations is not null &&
+                _commandFeedback.TryGetValue(telemetry.DeviceId, out string? feedback))
+            {
+                page.Operations.Feedback.Text = feedback;
+            }
+            LayoutRoomPage(page);
+        }
+
+        private void UpdateRoomReadings(
+            RoomPageControls page,
+            DeviceTelemetry telemetry,
+            IReadOnlyList<TelemetryMetric>? currentMetrics = null)
+        {
+            IReadOnlyList<TelemetryMetric> metrics =
+                currentMetrics ?? GetDisplayMetrics(telemetry);
+            Point scrollPosition = page.Content.AutoScrollPosition;
             page.MetricsPanel.SuspendLayout();
             while (page.MetricsPanel.Controls.Count > 0)
             {
@@ -1805,12 +1849,11 @@ namespace Roundtable_Hold_SCADA_HMI
             page.EmptyState.Text = string.IsNullOrWhiteSpace(telemetry.Summary)
                 ? "Live connection established; waiting for metric details."
                 : telemetry.Summary;
-            if (page.Operations is not null &&
-                _commandFeedback.TryGetValue(telemetry.DeviceId, out string? feedback))
-            {
-                page.Operations.Feedback.Text = feedback;
-            }
+            page.HasRenderedReadings = true;
             LayoutRoomPage(page);
+            page.Content.AutoScrollPosition = new Point(
+                -scrollPosition.X,
+                -scrollPosition.Y);
         }
 
         private void RecordTelemetrySamples(DeviceTelemetry telemetry)
@@ -3691,6 +3734,9 @@ namespace Roundtable_Hold_SCADA_HMI
             FormClosingEventArgs e)
         {
             _contentPanel.SetArtwork(null);
+            _roomReadingsRefreshTimer?.Stop();
+            _roomReadingsRefreshTimer?.Dispose();
+            _roomReadingsRefreshTimer = null;
             _sidebarArtwork?.Dispose();
             _sidebarArtwork = null;
             _overviewArtwork?.Dispose();
@@ -3897,7 +3943,10 @@ namespace Roundtable_Hold_SCADA_HMI
             FlowLayoutPanel MetricsPanel,
             Label EmptyState,
             RoomOperationControls? Operations,
-            Dictionary<string, TelemetryTrendChart> TrendCharts);
+            Dictionary<string, TelemetryTrendChart> TrendCharts)
+        {
+            public bool HasRenderedReadings { get; set; }
+        }
 
         private sealed record RoomOperationControls(
             Panel Panel,
