@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -12,6 +12,8 @@
   <ItemGroup>
     <None Remove="Source\GrandHall\GrandHallData.csv" />
     <None Remove="Data\LibraryData.csv" />
+    <Compile Remove="Source\Library\LibraryDashboardController.cs" />
+    <Compile Remove="Source\Library\LibraryDashboardView.cs" />
     <None Remove="Source\Forge\ForgeData.csv" />
     <None Remove="Source\Chamber\ChamberData.csv" />
     <None Remove="Assets\ErdtreeSidebar.png" />

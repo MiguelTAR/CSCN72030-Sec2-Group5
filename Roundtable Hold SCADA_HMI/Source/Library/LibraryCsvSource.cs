@@ -83,9 +83,15 @@ public sealed class LibraryCsvSource
         error = string.Empty;
         string[] values = line.Split(',');
 
-        if (values.Length != 9 || values[0].Trim() != rowType)
+        if (values.Length != 9)
         {
             error = $"Invalid {rowType} row: expected 9 columns.";
+            return false;
+        }
+
+        if (values[0].Trim() != rowType)
+        {
+            error = $"Expected {rowType}, found '{values[0].Trim()}'.";
             return false;
         }
 
@@ -94,8 +100,10 @@ public sealed class LibraryCsvSource
             !decimal.TryParse(values[3], NumberStyles.Number, CultureInfo.InvariantCulture, out decimal capacity) ||
             !decimal.TryParse(values[4], NumberStyles.Number, CultureInfo.InvariantCulture, out decimal integrity) ||
             !Enum.TryParse(values[5].Trim(), out ResearchActivity research) ||
+            !Enum.IsDefined(research) ||
             values[5].Trim() != research.ToString() ||
             !Enum.TryParse(values[6].Trim(), out BackupCondition backup) ||
+            !Enum.IsDefined(backup) ||
             values[6].Trim() != backup.ToString() ||
             !bool.TryParse(values[7], out bool available) ||
             !int.TryParse(values[8], NumberStyles.Integer, CultureInfo.InvariantCulture, out int smokePpm) ||
