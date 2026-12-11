@@ -32,7 +32,9 @@ namespace Roundtable_Hold_SCADA_HMI
                 new(databasePath, databaseOptions);
             DashboardForm dashboard = new DashboardForm(bus, eventRepository);
 
-            using ForgeSystem forge = new(bus);
+            // forge-original-test: this branch's own Forge (not master's), connected
+            // to the bus and the command router through ForgeBusAdapter.
+            ForgeBusAdapter forge = new(bus);
             ChamberModule chamber = new(bus);
             string libraryCsvPath = Path.Combine(
                 AppContext.BaseDirectory,

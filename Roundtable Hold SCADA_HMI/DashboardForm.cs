@@ -1541,6 +1541,9 @@ namespace Roundtable_Hold_SCADA_HMI
             {
                 AddOperationValue(values, valueLabels, "Temperature", "Current temperature", 190);
                 AddOperationValue(values, valueLabels, "Target temperature", "Target temperature", 180);
+                AddOperationValue(values, valueLabels, "Fuel level", "Fuel", 110);
+                AddOperationValue(values, valueLabels, "Equipment health", "Health", 120);
+                AddOperationValue(values, valueLabels, "Active alarms", "Active alarms", 200);
                 AddOperationValue(values, valueLabels, "Production", "Production", 150);
                 AddOperationValue(values, valueLabels, "Iron inventory", "Iron inventory", 160);
                 AddOperationValue(values, valueLabels, "Iron weight", "Iron weight", 130);
@@ -1568,6 +1571,60 @@ namespace Roundtable_Hold_SCADA_HMI
                 AddRoomCommandButton(actions, deviceId, "Decrease Temperature", "Decrease Temperature", 160);
                 AddRoomCommandButton(actions, deviceId, "Start Production", "Start Production", 145);
                 AddRoomCommandButton(actions, deviceId, "Stop Production", "Stop Production", 135);
+
+                // forge-original-test: extra commands from this branch's own Forge.
+                AddRoomCommandButton(actions, deviceId, "Pause Production", "Pause Production", 140);
+                AddRoomCommandButton(actions, deviceId, "Reset Emergency", "Reset Emergency", 135);
+
+                Label limitsLabel = new()
+                {
+                    AutoSize = true,
+                    Text = "Limits (warning,critical):",
+                    Font = new Font("Segoe UI", 8F, FontStyle.Bold),
+                    ForeColor = _secondaryTextColor,
+                    Margin = new Padding(6, 9, 0, 3)
+                };
+                actions.Controls.Add(limitsLabel);
+
+                TextBox limitsInput = new()
+                {
+                    Width = 95,
+                    Height = 29,
+                    MaxLength = 9,
+                    AccessibleName = "Forge limits input",
+                    AccessibleDescription =
+                        "Type the warning number, a comma, then the critical number. Then click Temp, Fuel or Health.",
+                    PlaceholderText = "e.g. 800,850",
+                    BackColor = Color.FromArgb(10, 25, 33),
+                    ForeColor = _primaryTextColor,
+                    BorderStyle = BorderStyle.FixedSingle,
+                    Margin = new Padding(3, 5, 3, 3)
+                };
+                actions.Controls.Add(limitsInput);
+                AddRoomCommandButton(actions, deviceId, "Temp Limits", "SetTemperatureLimits", 105,
+                    () => limitsInput.Text);
+                AddRoomCommandButton(actions, deviceId, "Fuel Limits", "SetFuelLimits", 100,
+                    () => limitsInput.Text);
+                AddRoomCommandButton(actions, deviceId, "Health Limits", "SetHealthLimits", 110,
+                    () => limitsInput.Text);
+
+                TextBox ironInput = new()
+                {
+                    Width = 55,
+                    Height = 29,
+                    MaxLength = 4,
+                    AccessibleName = "Iron units input",
+                    AccessibleDescription = "Enter how many units of iron to add.",
+                    PlaceholderText = "units",
+                    BackColor = Color.FromArgb(10, 25, 33),
+                    ForeColor = _primaryTextColor,
+                    BorderStyle = BorderStyle.FixedSingle,
+                    Margin = new Padding(3, 5, 3, 3)
+                };
+                actions.Controls.Add(ironInput);
+                AddRoomCommandButton(actions, deviceId, "Add Iron", "Add Iron", 85,
+                    () => ironInput.Text);
+
                 emergencyButton = CreateRoomCommandButton(
                     deviceId,
                     "Emergency",

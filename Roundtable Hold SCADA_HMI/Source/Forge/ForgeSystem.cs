@@ -1,690 +1,429 @@
-using System.Globalization;
-using Roundtable_Hold_SCADA_HMI.Source.Communication;
+﻿using System;
+using System.Collections.Generic;
+using System.Text;
 using Roundtable_Hold_SCADA_HMI.Source.Interfaces;
-using Roundtable_Hold_SCADA_HMI.Source.Messages;
 using Roundtable_Hold_SCADA_HMI.Source.Models;
 
-namespace Roundtable_Hold_SCADA_HMI.Source.Forge;
 
-internal sealed class ForgeSystem : IDeviceModule, IDeviceCommandTarget, IDisposable
+namespace Roundtable_Hold_SCADA_HMI.Source.Forge
 {
-    private readonly IMessageBus _messageBus;
-    private readonly object _sync = new();
-    private readonly IDisposable _deliverySubscription;
-    private readonly HashSet<Guid> _processedDeliveries = new();
-    private string[] _csvLines = Array.Empty<string>();
-    private int _currentRow = 1;
-    private bool _isMonitoring;
-    private bool _manualMode;
-    private bool _hasValidData;
-    private long _monitoringGeneration;
-    private int _ironInventory;
-    private int _smokeLevelPpm;
-    private string _ironInventoryStatus = "Normal";
-    private DeviceStatus _smokeStatus = DeviceStatus.Normal;
-    private System.Threading.Timer? _timer;
-    private string _dataError = "Waiting for data";
-
-    public string DeviceId => "FORGE-001";
-    public string DeviceName => "Forge";
-    public DeviceStatus Status { get; private set; } = DeviceStatus.Offline;
-
-    public int Temperature { get; private set; }
-    public int? TargetTemperature { get; private set; }
-    public int FuelLevel { get; private set; }
-    public int EquipmentHealth { get; private set; }
-    public string ProductionStatus { get; private set; } = "stopped";
-    public int IronInventory
+    internal partial class ForgeSystem : IDeviceModule
     {
-        get
+        // Unique ID for the forge, used by the dashboard to tell systems apart.
+        public string DeviceId { get; } = "FORGE-001";
+
+        // Name shown on the dashboard.
+        public string DeviceName { get; } = "Forge";
+
+        // Overall forge condition: Offline, Normal, Warning or Critical.
+        // Starts Offline because no data has been read yet.
+        // Only the forge can change it (private set); others can only read it.
+        public DeviceStatus Status { get; private set; } = DeviceStatus.Offline;
+        public int Temperature;
+
+        // The temperature the worker wants. Separate from the real reading.
+        public int? Target_temperature = null;
+
+        // The forge's limit card. All checks read their numbers from here.
+        public ForgeConfiguration Config = new ForgeConfiguration();
+
+        // The forge's alarm notepad. Alarms are recorded here.
+        public ForgeAlarms Alarms = new ForgeAlarms();
+
+        public int Fuel_level;
+        public int Equipment_health;
+        public string Production_status = "stopped";
+
+        public string Temperature_status = "Normal";
+        public string Fuel_level_status = "Normal";
+        public string Equipment_health_status = "Normal";
+
+        // Smoke in the forge, in ppm, read from the CSV's 5th column.
+        public int Smoke_level;
+        public string Smoke_status = "Normal";
+
+        // Iron the forge has in stock, in units. One unit is used for every
+        // row the forge is running, and deliveries add more.
+        public int Iron_units;
+        public string Iron_status = "Normal";
+
+        // The iron stock as a weight, which is what the low-stock limit uses.
+        public int Iron_weight_kg => Iron_units * Config.Iron_unit_weight_kg;
+
+        int Current_row = 1;
+
+        // True while the forge is reading data, false when stopped.
+        bool Is_monitoring = false;
+
+        // False = follow the CSV (auto). True = a worker has taken control (manual).
+        bool Manual_mode = false;
+
+        // Starts as an empty list; Initialize fills it from the CSV.
+        string[] Csv_lines = Array.Empty<string>();
+
+        // Where the CSV lives. Normally next to the running program,
+        // so it also works in the built app outside Visual Studio.
+        string Csv_path = Path.Combine(AppContext.BaseDirectory, "Source", "Forge", "ForgeData.csv");
+
+        // What is wrong with the CSV right now, or "" when the last row was fine.
+        // Shown on the dashboard so a worker can see why readings aren't updating.
+        public string Data_error = "";
+
+        // Row numbers that were bad and already reported, so the same bad row
+        // doesn't raise a new alarm every time the CSV loops round.
+        HashSet<int> Bad_rows_reported = new HashSet<int>();
+
+        // The only production words the CSV is allowed to use.
+        static readonly string[] Valid_production_words = { "stopped", "active", "paused", "completed", "emergency_stopped" };
+
+
+
+        // Runs once when the forge is created.
+        public ForgeSystem()
         {
-            lock (_sync)
-            {
-                return _ironInventory;
-            }
+            Initialize();
         }
-    }
 
-    public int IronWeightKg
-    {
-        get
+        // Same as above, but reads a different CSV file (used by the tests).
+        public ForgeSystem(string csv_path)
         {
-            lock (_sync)
-            {
-                return _ironInventory * Config.IronWeightPerUnitKg;
-            }
+            Csv_path = csv_path;
+            Initialize();
         }
-    }
 
-    public ForgeConfiguration Config { get; } = new();
-    public ForgeAlarms Alarms { get; } = new();
-
-    private string _temperatureStatus = "Normal";
-    private string _fuelLevelStatus = "Normal";
-    private string _equipmentHealthStatus = "Normal";
-
-    public ForgeSystem(IMessageBus messageBus)
-    {
-        _messageBus = messageBus ??
-            throw new ArgumentNullException(nameof(messageBus));
-        _ironInventory = Config.InitialIronInventory;
-        _deliverySubscription =
-            _messageBus.Subscribe<InventoryDeliveryCompletedMessage>(HandleInventoryDelivery);
-    }
-
-    public void Initialize()
-    {
-        StopMonitoring();
-        lock (_sync)
+        // Gets the forge ready before monitoring starts.
+        // Loads every line of the CSV into memory and goes back to row 1.
+        public void Initialize()
         {
-            _manualMode = false;
-            _hasValidData = false;
-            _csvLines = Array.Empty<string>();
-            _currentRow = 1;
-            _dataError = "Forge CSV is unavailable";
-            _ironInventory = Config.InitialIronInventory;
-            _smokeLevelPpm = 0;
-            _ironInventoryStatus = "Normal";
-            _smokeStatus = DeviceStatus.Normal;
-            _processedDeliveries.Clear();
-            TargetTemperature = null;
-            ProductionStatus = "stopped";
+            Current_row = 1;
+            Bad_rows_reported.Clear();
 
-            string path = Path.Combine(
-                AppContext.BaseDirectory,
-                "Source",
-                "Forge",
-                "ForgeData.csv");
+            // Start with a full iron stock.
+            Iron_units = Config.Starting_iron_units;
 
+            // If the file is missing or can't be opened, don't crash the whole app.
+            // Leave the forge Offline with no data; ReadNextRow reports the problem.
             try
             {
-                if (File.Exists(path))
-                {
-                    string[] lines = File.ReadAllLines(path);
-                    if (lines.Length > 1)
-                    {
-                        _csvLines = lines;
-                        _dataError = string.Empty;
-                    }
-                    else
-                    {
-                        _dataError = "Forge CSV contains no data rows";
-                    }
-                }
+                Csv_lines = File.ReadAllLines(Csv_path);
+                Data_error = "";
             }
-            catch (IOException ex)
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
-                _dataError = $"Cannot read Forge CSV: {ex.Message}";
+                Csv_lines = Array.Empty<string>();
+                Data_error = "Forge CSV is unavailable";
             }
-            catch (UnauthorizedAccessException ex)
-            {
-                _dataError = $"Cannot read Forge CSV: {ex.Message}";
-            }
-
-            Status = DeviceStatus.Offline;
         }
 
-        PublishTelemetry();
-    }
-
-    public void StartMonitoring()
-    {
-        lock (_sync)
+        // Switches the forge on so it starts reading data.
+        public void StartMonitoring()
         {
-            if (_isMonitoring || _csvLines.Length <= 1)
-            {
-                return;
-            }
-
-            _isMonitoring = true;
-            long generation = ++_monitoringGeneration;
-            _timer = new System.Threading.Timer(
-                _ => ReadNextRow(generation),
-                null,
-                TimeSpan.Zero,
-                TimeSpan.FromSeconds(3));
+            Is_monitoring = true;
         }
-    }
 
-    public void StopMonitoring()
-    {
-        lock (_sync)
+        // Switches the forge off so it stops reading data.
+        public void StopMonitoring()
         {
-            _isMonitoring = false;
-            _monitoringGeneration++;
-            _timer?.Dispose();
-            _timer = null;
+            Is_monitoring = false;
         }
-    }
 
-    public DeviceTelemetry GetTelemetry()
-    {
-        lock (_sync)
+
+        // Packs the forge's latest information for the dashboard.
+        public DeviceTelemetry GetTelemetry()
         {
-            string target = TargetTemperature.HasValue
-                ? $" (Target: {TargetTemperature.Value}C)"
-                : string.Empty;
-            string summary = string.IsNullOrEmpty(_dataError)
-                ? $"Temperature: {Temperature}C{target} | Fuel Level: {FuelLevel}% | " +
-                  $"Equipment Health: {EquipmentHealth}% | " +
-                  $"Production Status: {FormatProductionStatus(ProductionStatus)} | " +
-                  $"Smoke: {_smokeLevelPpm} ppm | Iron: {GetIronWeightKg()} kg"
-                : $"{_dataError} | Temperature: {Temperature}C{target} | " +
-                  $"Fuel Level: {FuelLevel}% | Equipment Health: {EquipmentHealth}% | " +
-                  $"Production Status: {FormatProductionStatus(ProductionStatus)} | " +
-                  $"Smoke: {_smokeLevelPpm} ppm | Iron: {GetIronWeightKg()} kg";
+            // Show the target only if a worker has set one; otherwise show nothing.
+            string Target_text = Target_temperature.HasValue ? $" (Target: {Target_temperature}C)" : "";
+
+            // If the CSV has a problem, say so on the dashboard.
+            string Error_text = Data_error != "" ? $" | {Data_error}" : "";
 
             return new DeviceTelemetry
             {
                 DeviceId = DeviceId,
                 DeviceName = DeviceName,
                 Status = Status,
-                Summary = summary,
-                Metrics = _hasValidData
-                    ? new TelemetryMetric[]
-                    {
-                        new(
-                            "Temperature",
-                            Temperature.ToString(),
-                            "C",
-                            Math.Clamp(Temperature / 10m, 0m, 100m),
-                            Status == DeviceStatus.Offline ? DeviceStatus.Offline : ToDeviceStatus(_temperatureStatus)),
-                        new(
-                            "Target temperature",
-                            TargetTemperature?.ToString() ?? "Not set",
-                            "C",
-                            null,
-                            Status),
-                        new(
-                            "Fuel level",
-                            FuelLevel.ToString(),
-                            "%",
-                            FuelLevel,
-                            Status == DeviceStatus.Offline ? DeviceStatus.Offline : ToDeviceStatus(_fuelLevelStatus)),
-                        new(
-                            "Equipment health",
-                            EquipmentHealth.ToString(),
-                            "%",
-                            EquipmentHealth,
-                            Status == DeviceStatus.Offline ? DeviceStatus.Offline : ToDeviceStatus(_equipmentHealthStatus)),
-                        new(
-                            "Production",
-                            FormatProductionStatus(ProductionStatus),
-                            string.Empty,
-                            null,
-                            Status),
-                        new(
-                            "Iron inventory",
-                            _ironInventory.ToString(),
-                            "units",
-                            null,
-                            IsLowStock()
-                                ? DeviceStatus.Warning
-                                : Status),
-                        new(
-                            "Iron weight",
-                            GetIronWeightKg().ToString(),
-                            "kg",
-                            null,
-                            IsLowStock() ? DeviceStatus.Warning : Status),
-                        new(
-                            "Inventory status",
-                            IsLowStock() ? "LOW STOCK" : "Normal",
-                            string.Empty,
-                            null,
-                            Status == DeviceStatus.Offline
-                                ? DeviceStatus.Offline
-                                : IsLowStock()
-                                    ? DeviceStatus.Warning
-                                    : DeviceStatus.Normal),
-                        new(
-                            "Smoke level",
-                            _smokeLevelPpm.ToString(CultureInfo.InvariantCulture),
-                            "ppm",
-                            null,
-                            Status == DeviceStatus.Offline
-                                ? DeviceStatus.Offline
-                                : _smokeStatus),
-                        new(
-                            "Smoke status",
-                            _smokeStatus.ToString(),
-                            string.Empty,
-                            null,
-                            _smokeStatus)
-                    }.ToArray()
-                    : Array.Empty<TelemetryMetric>(),
+                // One line of readings for the dashboard to display.
+                Summary = $"Temp: {Temperature}C{Target_text} | Fuel: {Fuel_level}% | Health: {Equipment_health}% | Production: {Production_status} | Smoke: {Smoke_level} ppm | Iron: {Iron_weight_kg} kg{Error_text}",
                 Timestamp = DateTime.Now
             };
         }
-    }
 
-    private static DeviceStatus ToDeviceStatus(string status) =>
-        status switch
+        
+
+        public void ReadNextRow()
         {
-            "Critical" => DeviceStatus.Critical,
-            "Warning" => DeviceStatus.Warning,
-            _ => DeviceStatus.Normal
-        };
-
-    private static string FormatProductionStatus(string status) =>
-        status switch
-        {
-            "active" => "Running",
-            "stopped" => "Stopped",
-            "paused" => "Paused",
-            "completed" => "Completed",
-            "emergency_stopped" => "Emergency stopped",
-            _ => status.Replace('_', ' ')
-        };
-
-    public void ReadNextRow()
-    {
-        long generation;
-        lock (_sync)
-        {
-            generation = _monitoringGeneration;
-        }
-
-        ReadNextRow(generation);
-    }
-
-    private void ReadNextRow(long generation)
-    {
-        lock (_sync)
-        {
-            if (!_isMonitoring || generation != _monitoringGeneration)
+            // If the forge is switched off, don't read anything.
+            if (!Is_monitoring)
             {
                 return;
             }
 
-            if (_csvLines.Length <= 1)
+            // No data rows at all (file missing, empty, or only the header line):
+            // there is nothing to read, so stay Offline and raise one alarm about it.
+            if (Csv_lines.Length < 2)
             {
-                Status = DeviceStatus.Offline;
-                PublishTelemetry();
-                return;
-            }
-
-            if (_currentRow >= _csvLines.Length)
-            {
-                _currentRow = 1;
-            }
-
-            string[] values = _csvLines[_currentRow].Split(',');
-            _currentRow++;
-
-            if (values.Length < 4 ||
-                !int.TryParse(values[0], out int temperature) ||
-                !int.TryParse(values[1], out int fuelLevel) ||
-                !int.TryParse(values[2], out int equipmentHealth) ||
-                fuelLevel is < 0 or > 100 ||
-                equipmentHealth is < 0 or > 100 ||
-                values[3].Trim() is not
-                    ("stopped" or "active" or "paused" or "completed" or "emergency_stopped") ||
-                values.Length < 5 ||
-                !int.TryParse(values[4], out int smokeLevelPpm) ||
-                smokeLevelPpm is < 0 or > 1000)
-            {
-                _dataError = "Invalid Forge CSV row";
-                Status = DeviceStatus.Offline;
-                PublishTelemetry();
-                return;
-            }
-
-            _dataError = string.Empty;
-            _hasValidData = true;
-            Temperature = temperature;
-            FuelLevel = fuelLevel;
-            EquipmentHealth = equipmentHealth;
-            _smokeLevelPpm = smokeLevelPpm;
-            if (!_manualMode)
-            {
-                ProductionStatus = values[3].Trim();
-                if (ProductionStatus == "emergency_stopped")
+                if (Data_error == "")
                 {
-                    _manualMode = true;
-                    StopMonitoring();
+                    Data_error = "Forge CSV has no data rows";
                 }
+
+                // Only raise it once; it stays active while the CSV has no data.
+                if (!Alarms.Active_alarms.ContainsKey("CSV"))
+                {
+                    Alarms.RaiseAlarm("CSV", $"CRITICAL: {Data_error}");
+                }
+                return;
             }
 
-            if (ProductionStatus == "active" && _ironInventory > 0)
+            // Safety net in case the bookmark is past the end.
+            if (Current_row >= Csv_lines.Length)
             {
-                _ironInventory--;
+                Current_row = 1;
+            }
+
+            int Row_number = Current_row;
+            string Row_text = Csv_lines[Current_row];
+            string[] Row_values = Row_text.Split(',');
+
+            // Move the bookmark on now, so a bad row is skipped next time.
+            Current_row++;
+            if (Current_row == Csv_lines.Length)
+            {
+                Current_row = 1;
+            }
+
+            // Check the row before using it. Skip it (instead of crashing or showing
+            // nonsense) if it is too short, any number isn't a real number,
+            // a reading is outside what is physically possible,
+            // or the production word isn't one the forge knows.
+            string Problem = "";
+            if (Row_values.Length < 5)
+            {
+                Problem = "not enough values";
+            }
+            else if (!int.TryParse(Row_values[0], out int Temperature_check)
+                || !int.TryParse(Row_values[1], out int Fuel_check)
+                || !int.TryParse(Row_values[2], out int Health_check)
+                || !int.TryParse(Row_values[4], out int Smoke_check))
+            {
+                Problem = "a reading is not a whole number";
+            }
+            else if (Temperature_check < 0 || Temperature_check > 1500)
+            {
+                Problem = $"temperature {Temperature_check}C is outside 0-1500C";
+            }
+            else if (Fuel_check < 0 || Fuel_check > 100)
+            {
+                Problem = $"fuel {Fuel_check}% is outside 0-100%";
+            }
+            else if (Health_check < 0 || Health_check > 100)
+            {
+                Problem = $"equipment health {Health_check}% is outside 0-100%";
+            }
+            else if (Smoke_check < 0 || Smoke_check > 1000)
+            {
+                Problem = $"smoke {Smoke_check} ppm is outside 0-1000 ppm";
+            }
+            else if (!Valid_production_words.Contains(Row_values[3].Trim()))
+            {
+                Problem = $"unknown production status \"{Row_values[3].Trim()}\"";
+            }
+
+            if (Problem != "")
+            {
+                Data_error = $"Invalid Forge CSV row {Row_number}: {Problem}";
+
+                // The forge can't trust its data right now, so show it as Offline
+                // until the next good row (same as master's Forge).
+                Status = DeviceStatus.Offline;
+
+                // Tell the dashboard (it becomes a Warning alarm and is saved in Event History),
+                // but only the first time this row is bad, not every loop.
+                if (Bad_rows_reported.Add(Row_number))
+                {
+                    Alarms.RaiseAlarm($"WARNING: {Data_error}");
+                }
+                return;
+            }
+
+            // The row passed every check.
+            int New_temperature = int.Parse(Row_values[0]);
+            int New_fuel_level = int.Parse(Row_values[1]);
+            int New_equipment_health = int.Parse(Row_values[2]);
+            int New_smoke_level = int.Parse(Row_values[4]);
+            Data_error = "";
+
+            // If the CSV was reported as empty/missing before, it's fine now.
+            Alarms.ClearAlarm("CSV", "CLEARED: Forge CSV is readable again");
+
+            // The row is good, so save the numbers.
+            Temperature = New_temperature;
+            Fuel_level = New_fuel_level;
+            Equipment_health = New_equipment_health;
+            Smoke_level = New_smoke_level;
+
+            // In auto mode, follow the CSV's production word.
+            // Once a worker presses a button (manual mode), ignore the CSV for production.
+            if (!Manual_mode)
+            {
+                Production_status = Row_values[3].Trim();
+
+                // If the CSV causes an emergency, lock it in manual mode,
+                // so only a worker pressing Reset can clear it.
+                if (Production_status == "emergency_stopped")
+                {
+                    Manual_mode = true;
+
+                    // Record it the same way as the big red button, so it shows as an alarm
+                    // and is cleared by ResetEmergency.
+                    Alarms.RaiseAlarm("Emergency", "CRITICAL: Emergency stop reported by the forge");
+                }
+
+            }
+
+            // While the forge is running it uses one unit of iron per row.
+            // It can't go below zero: an empty stock just stays empty.
+            if (Production_status == "active" && Iron_units > 0)
+            {
+                Iron_units--;
             }
 
             CheckStatus();
-            PublishTelemetry();
         }
-    }
 
-    public void CheckStatus()
-    {
-        lock (_sync)
+        public void CheckStatus()
         {
-            string previousTemperatureStatus = _temperatureStatus;
-            string previousFuelLevelStatus = _fuelLevelStatus;
-            string previousEquipmentHealthStatus = _equipmentHealthStatus;
-            string previousInventoryStatus = _ironInventoryStatus;
-            DeviceStatus previousSmokeStatus = _smokeStatus;
+            // Remember each label from the last check, so we only raise an alarm
+            // when a reading BECOMES Critical, not on every row while it stays Critical.
+            string Old_temperature_status = Temperature_status;
+            string Old_fuel_level_status = Fuel_level_status;
+            string Old_equipment_health_status = Equipment_health_status;
+            string Old_smoke_status = Smoke_status;
+            string Old_iron_status = Iron_status;
 
-            _temperatureStatus = Temperature >= Config.TempCritical
-                ? "Critical"
-                : Temperature > Config.TempWarning
-                    ? "Warning"
-                    : "Normal";
+            if (Temperature >= Config.Temp_critical)
+            {
+                Temperature_status = "Critical";
+            }
 
-            _fuelLevelStatus = FuelLevel < Config.FuelCritical
-                ? "Critical"
-                : FuelLevel <= Config.FuelWarning
-                    ? "Warning"
-                    : "Normal";
+            else if (Temperature > Config.Temp_warning)
+            {
+                Temperature_status = "Warning";
+            }
 
-            _equipmentHealthStatus = EquipmentHealth <= Config.HealthCritical
-                ? "Critical"
-                : EquipmentHealth <= Config.HealthWarning
-                    ? "Warning"
-                    : "Normal";
-            _ironInventoryStatus = IsLowStock()
-                ? "Warning"
-                : "Normal";
-            _smokeStatus = SmokeThresholds.GetStatus(_smokeLevelPpm);
+            else { Temperature_status = "Normal"; }
 
-            PublishThresholdAlarm(
-                "Temperature",
-                previousTemperatureStatus,
-                _temperatureStatus,
-                $"{Temperature}C");
-            PublishThresholdAlarm(
-                "Fuel Level",
-                previousFuelLevelStatus,
-                _fuelLevelStatus,
-                $"{FuelLevel}%");
-            PublishThresholdAlarm(
-                "Equipment Health",
-                previousEquipmentHealthStatus,
-                _equipmentHealthStatus,
-                $"{EquipmentHealth}%");
-            PublishThresholdAlarm(
-                "Iron Inventory",
-                previousInventoryStatus,
-                _ironInventoryStatus,
-                $"{GetIronWeightKg()} kg");
-            PublishSmokeTransition(previousSmokeStatus, _smokeStatus);
 
-            if (_temperatureStatus == "Critical" ||
-                _fuelLevelStatus == "Critical" ||
-                _equipmentHealthStatus == "Critical" ||
-                _smokeStatus == DeviceStatus.Critical)
+
+            if (Fuel_level < Config.Fuel_critical)
+            {
+                Fuel_level_status = "Critical";
+            }
+
+            else if (Fuel_level <= Config.Fuel_warning)
+            {
+                Fuel_level_status = "Warning";
+            }
+
+            else { Fuel_level_status = "Normal"; }
+
+
+            if (Equipment_health <= Config.Health_critical)
+            {
+                Equipment_health_status = "Critical";
+            }
+
+            else if (Equipment_health <= Config.Health_warning)
+            {
+                Equipment_health_status = "Warning";
+            }
+
+            else { Equipment_health_status = "Normal"; }
+
+
+            // For smoke, HIGH is dangerous (like temperature).
+            if (Smoke_level >= Config.Smoke_critical)
+            {
+                Smoke_status = "Critical";
+            }
+
+            else if (Smoke_level > Config.Smoke_warning)
+            {
+                Smoke_status = "Warning";
+            }
+
+            else { Smoke_status = "Normal"; }
+
+
+            // Iron can only be low (Warning), never Critical:
+            // running out stops nothing dangerous, it just needs a delivery.
+            if (Iron_weight_kg < Config.Iron_low_stock_kg)
+            {
+                Iron_status = "Warning";
+            }
+
+            else { Iron_status = "Normal"; }
+
+
+            // Raise or clear alarms, but only for readings whose label has CHANGED.
+            // If a reading stays Critical (or Warning) row after row, the alarm was already recorded.
+            UpdateAlarm("Temperature", Old_temperature_status, Temperature_status, $"{Temperature}C");
+            UpdateAlarm("Fuel", Old_fuel_level_status, Fuel_level_status, $"{Fuel_level}%");
+            UpdateAlarm("Equipment health", Old_equipment_health_status, Equipment_health_status, $"{Equipment_health}%");
+            UpdateAlarm("Smoke", Old_smoke_status, Smoke_status, $"{Smoke_level} ppm");
+            UpdateAlarm("Iron stock", Old_iron_status, Iron_status, $"{Iron_weight_kg} kg");
+
+
+
+            // Work out the overall forge condition.
+            // The worst label wins: one Critical makes the whole forge Critical.
+            if (Temperature_status == "Critical" || Fuel_level_status == "Critical" || Equipment_health_status == "Critical"
+                || Smoke_status == "Critical")
             {
                 Status = DeviceStatus.Critical;
             }
-            else if (_temperatureStatus == "Warning" ||
-                     _fuelLevelStatus == "Warning" ||
-                     _equipmentHealthStatus == "Warning" ||
-                     _ironInventoryStatus == "Warning" ||
-                     _smokeStatus == DeviceStatus.Warning)
+            // If nothing is Critical but something is Warning, the forge is Warning.
+            else if (Temperature_status == "Warning" || Fuel_level_status == "Warning" || Equipment_health_status == "Warning"
+                || Smoke_status == "Warning" || Iron_status == "Warning")
             {
                 Status = DeviceStatus.Warning;
             }
+            // Otherwise everything is fine.
             else
             {
                 Status = DeviceStatus.Normal;
             }
-        }
-    }
 
-    public CommandResultMessage HandleCommand(DeviceCommandMessage command)
-    {
-        ArgumentNullException.ThrowIfNull(command);
 
-        string result;
-        bool publishTelemetry = false;
-        bool resumeMonitoring = false;
-        lock (_sync)
-        {
-            if (command.CommandName == "Set Target Temperature")
-            {
-                if (!int.TryParse(
-                        command.Parameter,
-                        NumberStyles.Integer,
-                        CultureInfo.InvariantCulture,
-                        out int requestedTarget) ||
-                    requestedTarget is < 0 or > 1000)
-                {
-                    return CreateCommandResult(
-                        command,
-                        false,
-                        "Invalid target temperature. Enter a whole number from 0 to 1000 C.");
-                }
-
-                if (!_hasValidData)
-                {
-                    return CreateCommandResult(command, false, "Failure: Forge is offline.");
-                }
-
-                TargetTemperature = requestedTarget;
-                result = $"Target temperature set to {requestedTarget} C.";
-                publishTelemetry = true;
-            }
-            else if (command.CommandName is "Increase Temperature" or "Decrease Temperature")
-            {
-                if (!_hasValidData)
-                {
-                    return CreateCommandResult(command, false, "Failure: Forge is offline.");
-                }
-
-                int currentTarget = TargetTemperature ?? Temperature;
-                int adjustment = command.CommandName == "Increase Temperature" ? 10 : -10;
-                int requestedTarget = currentTarget + adjustment;
-                if (requestedTarget is < 0 or > 1000)
-                {
-                    return CreateCommandResult(
-                        command,
-                        false,
-                        "Target temperature must remain between 0 and 1000 C.");
-                }
-
-                TargetTemperature = requestedTarget;
-                result = $"Target temperature changed to {requestedTarget} C.";
-                publishTelemetry = true;
-            }
-            else if (command.CommandName is
-                "Start Production" or "Stop Production" or "Emergency Stop")
-            {
-                if (!_hasValidData)
-                {
-                    return CreateCommandResult(command, false, "Failure: Forge is offline.");
-                }
-
-                _manualMode = true;
-                if (command.CommandName == "Start Production")
-                {
-                    ProductionStatus = "active";
-                    resumeMonitoring = true;
-                }
-                else
-                {
-                    ProductionStatus = command.CommandName == "Emergency Stop"
-                        ? "emergency_stopped"
-                        : "stopped";
-                    StopMonitoring();
-                }
-
-                result = $"Production is now {FormatProductionStatus(ProductionStatus)}.";
-                publishTelemetry = true;
-            }
-            else
-            {
-                return CreateCommandResult(
-                    command,
-                    false,
-                    $"Failure: Unknown Forge command '{command.CommandName}'.");
-            }
-
-            if (publishTelemetry)
-            {
-                CheckStatus();
-            }
         }
 
-        if (publishTelemetry)
+        // Raises or clears the alarm for one reading when its label changes.
+        // "reading" is the name (Temperature, Fuel, Equipment health, Smoke, Iron stock),
+        // "value_text" is the reading with its unit, such as "803C" or "45%".
+        void UpdateAlarm(string reading, string old_status, string new_status, string value_text)
         {
-            PublishTelemetry();
-        }
-
-        if (resumeMonitoring)
-        {
-            StartMonitoring();
-        }
-
-        return CreateCommandResult(command, true, result);
-    }
-
-    private void HandleInventoryDelivery(InventoryDeliveryCompletedMessage delivery)
-    {
-        if (delivery.SourceDeviceId != "CHAMBER-001" ||
-            delivery.DeliveryId == Guid.Empty ||
-            delivery.Quantity <= 0)
-        {
-            return;
-        }
-
-        lock (_sync)
-        {
-            string previousInventoryStatus = _ironInventoryStatus;
-            if (!_processedDeliveries.Add(delivery.DeliveryId))
+            // Nothing changed, so there's nothing new to record.
+            if (old_status == new_status)
             {
                 return;
             }
 
-            _ironInventory = checked(_ironInventory + delivery.Quantity);
-            _ironInventoryStatus = IsLowStock()
-                ? "Warning"
-                : "Normal";
-            PublishThresholdAlarm(
-                "Iron Inventory",
-                previousInventoryStatus,
-                _ironInventoryStatus,
-                $"{_ironInventory} units");
-            CheckStatus();
-        }
-
-        PublishTelemetry();
-    }
-
-    public void Dispose()
-    {
-        StopMonitoring();
-        _deliverySubscription.Dispose();
-    }
-
-    private static CommandResultMessage CreateCommandResult(
-        DeviceCommandMessage command,
-        bool success,
-        string result) =>
-        new()
-        {
-            DeviceId = command.TargetDeviceId,
-            CommandName = command.CommandName,
-            Success = success,
-            ResultMessage = result,
-            Timestamp = DateTime.Now
-        };
-
-    private void PublishThresholdAlarm(
-        string metric,
-        string previousStatus,
-        string currentStatus,
-        string value)
-    {
-        if (currentStatus == previousStatus)
-        {
-            return;
-        }
-
-        string alarmId = $"{DeviceId}:{metric}";
-        if (currentStatus == "Normal")
-        {
-            if (previousStatus is "Warning" or "Critical")
+            if (new_status == "Critical")
             {
-                _messageBus.Publish(new AlarmClearedMessage(
-                    DeviceId,
-                    DeviceName,
-                    metric,
-                    $"{metric} returned to normal: {value}.",
-                    DateTime.Now,
-                    alarmId));
+                Alarms.RaiseAlarm(reading, $"CRITICAL: {reading} at {value_text}");
             }
-
-            return;
-        }
-
-        if (currentStatus is not ("Warning" or "Critical"))
-        {
-            return;
-        }
-
-        string description = $"{metric} is {currentStatus}: {value}";
-        if (currentStatus == "Critical")
-        {
-            Alarms.RaiseAlarm($"CRITICAL: {description}");
-        }
-
-        _messageBus.Publish(new AlarmRaisedMessage
-        {
-            AlarmId = alarmId,
-            DeviceId = DeviceId,
-            DeviceName = DeviceName,
-            Severity = currentStatus,
-            Description = description,
-            Timestamp = DateTime.Now
-        });
-    }
-
-    private void PublishSmokeTransition(
-        DeviceStatus previousStatus,
-        DeviceStatus currentStatus)
-    {
-        if (previousStatus == currentStatus)
-        {
-            return;
-        }
-
-        if (previousStatus is DeviceStatus.Warning or DeviceStatus.Critical)
-        {
-            _messageBus.Publish(new AlarmClearedMessage(
-                DeviceId,
-                DeviceName,
-                $"Smoke {previousStatus}",
-                currentStatus == DeviceStatus.Normal
-                    ? $"Smoke level normalized to {_smokeLevelPpm} ppm."
-                    : $"Smoke severity changed to {currentStatus} at {_smokeLevelPpm} ppm.",
-                DateTime.Now,
-                $"{DeviceId}:smoke"));
-        }
-
-        if (currentStatus is DeviceStatus.Warning or DeviceStatus.Critical)
-        {
-            _messageBus.Publish(new AlarmRaisedMessage
+            // Also covers a reading that improves from Critical down to Warning:
+            // the active alarm is replaced by a Warning one.
+            else if (new_status == "Warning")
             {
-                AlarmId = $"{DeviceId}:smoke",
-                DeviceId = DeviceId,
-                DeviceName = DeviceName,
-                Severity = currentStatus.ToString(),
-                Description = $"Smoke level is {currentStatus}: {_smokeLevelPpm} ppm.",
-                Timestamp = DateTime.Now
-            });
+                Alarms.RaiseAlarm(reading, $"WARNING: {reading} at {value_text}");
+            }
+            // Back to Normal: clear the alarm.
+            else
+            {
+                Alarms.ClearAlarm(reading, $"CLEARED: {reading} back to normal at {value_text}");
+            }
         }
-    }
 
-    private int GetIronWeightKg() =>
-        checked(_ironInventory * Config.IronWeightPerUnitKg);
-
-    private bool IsLowStock() =>
-        GetIronWeightKg() < Config.IronLowStockThresholdKg;
-
-    private void PublishTelemetry()
-    {
-        _messageBus.Publish(
-            new TelemetryUpdatedMessage(GetTelemetry()));
     }
 }
